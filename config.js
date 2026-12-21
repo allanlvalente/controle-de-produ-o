@@ -13,6 +13,9 @@ window.CONFIG = {
   // Sai sozinho depois de X minutos sem uso (computador compartilhado)
   inatividadeMin: 20,
 
+  // Picotagem: quantas unidades vão em cada caixa
+  unidadesPorCaixa: 6,
+
   // Etiqueta da bobina mãe (etiquetadora térmica)
   etiqueta: {
     largura: 100,  // mm — largura da etiqueta do rolo

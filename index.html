@@ -79,7 +79,14 @@ section.v{padding:26px 0 60px}
 .chip{display:flex;gap:10px;align-items:center;justify-content:space-between;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--card)}
 .chip small{color:var(--mut)}
 .itens{display:grid;gap:8px}
-.it{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:end}
+.it{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;gap:8px;align-items:end;padding:10px;border:1px solid var(--line);border-radius:10px}
+.it .calc{grid-column:1/-1;font-size:14px;color:var(--mut);margin:0}.it .calc b{color:var(--ink)}
+.aberta{background:var(--mist);border-radius:10px;padding:12px 14px}
+.sit{display:flex;gap:4px 14px;flex-wrap:wrap;margin-top:6px}
+.sit label{display:flex;gap:6px;align-items:center;font-weight:600;margin:0;min-height:36px;font-size:14px}
+.sit input{width:20px;height:20px;min-height:20px;accent-color:var(--g)}
+.chip.pend{border-color:var(--red)}
+.tag.a{background:#fff3d6;color:#8a5a00}
 .tot{display:flex;gap:22px;flex-wrap:wrap;font-weight:600;padding:12px 14px;border-radius:10px;background:var(--mist)}
 .tot b{font:700 22px "Space Grotesk";color:var(--g2)}
 .filtros{background:var(--mist);border-bottom:1px solid var(--line);padding:14px 0}
@@ -187,12 +194,14 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
       <div class="kpis" id="pn-kpis"></div>
     </div></div>
     <div class="wrap">
+      <div class="sec" id="pn-agora-w"><h3>Máquinas de corte e solda agora</h3><div class="scroll"><table id="pn-agora"></table></div></div>
       <div class="sec"><h3>Quilos por dia <span class="small muted" id="pn-ch-sub"></span></h3>
         <div class="chart" id="pn-chart"></div>
         <div class="leg"><span><i></i>Extrusão (kg)</span><span><i class="p"></i>Picotagem (kg)</span></div>
       </div>
       <div class="sec"><h3>Por extrusora</h3><div class="scroll"><table id="pn-maq"></table></div></div>
       <div class="sec"><h3>Por máquina de corte e solda</h3><div class="scroll"><table id="pn-cs"></table></div></div>
+      <div class="sec"><h3>Picotagem por boca <span class="small muted">rendimento = kg em caixas ÷ kg das bobinas mães que terminaram</span></h3><div class="scroll"><table id="pn-boca"></table></div></div>
       <div class="sec"><h3>Por operador</h3><div class="scroll"><table id="pn-op"></table></div></div>
       <div class="sec"><h3>Por dia e turno</h3><div class="scroll"><table id="pn-dt"></table></div></div>
       <p class="small muted" id="pn-nota"></p>
@@ -241,27 +250,36 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
   <!-- PICOTAGEM -->
   <section class="v" id="v-picotagem" hidden><div class="wrap two">
     <div>
-      <h2>Lançar produção de picotagem</h2>
+      <h2 id="pc-tit">Abrir produção</h2>
+      <p class="muted small" id="pc-ajuda"></p>
       <form id="f-pic" class="form card">
-        <div><label for="pc-data">Data</label><input id="pc-data" type="date" required></div>
-        <div><label for="pc-turno">Turno</label><select id="pc-turno"><option value="1">1º turno (06–14h)</option><option value="2">2º turno (14–22h)</option><option value="3">3º turno (22–06h)</option></select></div>
-        <div><label for="pc-maq">Máquina de corte e solda</label><select id="pc-maq" required><option value="">Selecione a máquina</option></select></div>
+        <!-- etapa 1: abrir -->
+        <div class="pc-ab"><label for="pc-data">Data</label><input id="pc-data" type="date" required></div>
+        <div class="pc-ab"><label for="pc-turno">Turno</label><select id="pc-turno"><option value="1">1º turno (06–14h)</option><option value="2">2º turno (14–22h)</option><option value="3">3º turno (22–06h)</option></select></div>
+        <div class="pc-ab"><label for="pc-maq">Máquina de corte e solda</label><select id="pc-maq"><option value="">Selecione a máquina</option></select></div>
+        <div class="full pc-ab" id="pc-maqinfo" hidden></div>
+        <!-- etapa 2: cabeçalho da produção aberta -->
+        <div class="full aberta" id="pc-cab" hidden></div>
+        <!-- bobinas (nas duas etapas) -->
         <div class="full">
-          <label for="pc-cod">Bobinas mães rodadas <small>(digite ou leia o código da etiqueta)</small></label>
-          <div class="row"><div style="flex:1 1 200px"><input id="pc-cod" placeholder="BM-2651-007-012" autocapitalize="characters"></div><button type="button" class="dark" id="pc-add">Adicionar bobina</button></div>
+          <label for="pc-cod">Bobinas mães <small id="pc-codtxt">(leia o código de barras da etiqueta ou digite)</small></label>
+          <div class="row"><div style="flex:1 1 200px"><input id="pc-cod" placeholder="BM-2651-007-012" autocapitalize="characters" autocomplete="off"></div><button type="button" class="dark" id="pc-add">Adicionar bobina</button></div>
           <p class="err" id="pc-cerr"></p>
           <div class="chips" id="pc-bobs"></div>
         </div>
-        <div class="full">
-          <label>Medidas produzidas</label>
+        <!-- etapa 2: fechar -->
+        <div class="full pc-fe" hidden>
+          <label>Medidas produzidas <small id="pc-ucx"></small></label>
           <div class="itens" id="pc-itens"></div>
           <button type="button" class="lnk" id="pc-addit">+ Adicionar outra medida</button>
         </div>
-        <div><label for="pc-rod">Peso do material rodado (kg)</label><input id="pc-rod" type="number" inputmode="decimal" step="0.01" min="0"></div>
-        <div><label for="pc-ap">Aparas (kg)</label><input id="pc-ap" type="number" inputmode="decimal" step="0.01" min="0" value=""></div>
-        <div class="full"><label for="pc-obs">Observação <small>(opcional)</small></label><input id="pc-obs"></div>
-        <div class="full tot" id="pc-tot"></div>
-        <div class="full"><button class="pri" type="submit" id="pc-btn">Salvar produção</button><p class="err" id="pc-err"></p></div>
+        <div class="pc-fe" hidden><label for="pc-ap">Aparas do turno (kg)</label><input id="pc-ap" type="number" inputmode="decimal" step="0.01" min="0"></div>
+        <div class="pc-fe" hidden><label for="pc-obs">Observação <small>(opcional)</small></label><input id="pc-obs"></div>
+        <div class="full tot pc-fe" id="pc-tot" hidden></div>
+        <div class="full">
+          <div class="row"><button class="pri" type="submit" id="pc-btn">Abrir produção</button><button type="button" class="lnk danger pc-fe" id="pc-desc" hidden>Descartar esta abertura</button></div>
+          <p class="err" id="pc-err"></p>
+        </div>
       </form>
     </div>
     <div>
@@ -283,7 +301,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
   <section class="v" id="v-relatorios" hidden><div class="wrap">
     <div class="row" style="justify-content:space-between">
       <div style="flex:0 1 320px"><label for="rl-tipo">Relatório</label><select id="rl-tipo">
-        <option value="bob">Bobinas extrusadas</option><option value="apx">Aparas da extrusão</option><option value="pic">Produção de picotagem</option><option value="med">Picotagem por medida</option><option value="res">Resumo por operador</option></select></div>
+        <option value="bob">Bobinas extrusadas</option><option value="apx">Aparas da extrusão</option><option value="pic">Produção de picotagem</option><option value="med">Picotagem por medida</option><option value="boca">Picotagem por boca</option><option value="res">Resumo por operador</option></select></div>
       <div class="row"><button class="pri" data-exp="xlsx">Planilha Excel</button><button data-exp="pdf">PDF</button><button data-exp="csv">CSV</button><button data-exp="copy">Copiar tabela</button></div>
     </div>
     <p class="small muted" id="rl-sub"></p>
