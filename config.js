@@ -11,5 +11,13 @@ window.CONFIG = {
   key: 'sb_publishable_HlQW8PcfYrHxb6M2q6Bfig_UbD5X2-L',
 
   // Sai sozinho depois de X minutos sem uso (computador compartilhado)
-  inatividadeMin: 20
+  inatividadeMin: 20,
+
+  // Etiqueta da bobina mãe (etiquetadora térmica)
+  etiqueta: {
+    largura: 100,  // mm — largura da etiqueta do rolo
+    altura: 60,    // mm — altura da etiqueta do rolo
+    dpi: 203,      // resolução da etiquetadora: 203 (mais comum) ou 300
+    margem: 3      // mm — borda livre em volta
+  }
 };

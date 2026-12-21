@@ -317,21 +317,49 @@ async function acharBobina(code){
   if(!b){const r=await q(sb.from('bobinas').select('*').eq('codigo',p.codigo).maybeSingle());if(!r)return null;b=rowB(r)}
   return {...b,nome:nomeDe(b.mat)};
 }
+/* Etiqueta para etiquetadora térmica.
+   - Página do PDF exatamente do tamanho da etiqueta (config.js > etiqueta).
+   - Código de barras desenhado em vetor (retângulos), com a largura de cada barra
+     ajustada a um número inteiro de pontos da cabeça de impressão (dpi):
+     sai nítido e lê fácil no leitor, sem imagem borrada.
+   - Tudo em preto sólido; textos encolhem sozinhos para caber. */
+function etiquetaPdf(jsPDF,JB,r){
+  const E={largura:100,altura:60,dpi:203,margem:3,...(window.CONFIG?.etiqueta||{})};
+  const W=+E.largura,H=+E.altura,m=+E.margem,dpmm=(+E.dpi||203)/25.4,PT=0.3528;
+  const pdf=new jsPDF({orientation:W>=H?'landscape':'portrait',unit:'mm',format:[W,H],compress:true});
+  pdf.setTextColor(0,0,0);pdf.setFillColor(0,0,0);
+  const fit=(t,max,size,bold)=>{pdf.setFont('helvetica',bold?'bold':'normal');let s=size;pdf.setFontSize(s);while(s>5&&pdf.getTextWidth(t)>max){s-=0.5;pdf.setFontSize(s)}return s};
+  const larg=W-2*m;let y=m;
+  // cabeçalho: tipo + data/turno à direita
+  const dt=`${br(r.data)} · ${TUR[r.turno]} turno`;
+  let s=fit('BOBINA MÃE',larg*0.45,Math.min(10,H*0.16),true);y+=s*PT;pdf.text('BOBINA MÃE',m,y);
+  fit(dt,larg*0.5,s,true);pdf.text(dt,W-m,y,{align:'right'});
+  // código grande
+  s=fit(r.codigo,larg,Math.min(26,H*0.42),true);y+=s*PT*1.08;pdf.text(r.codigo,m,y);
+  // código de barras (Code 128) em vetor
+  const enc={};JB(enc,r.codigo,{format:'CODE128'});
+  const bits=(enc.encodings||[]).map(e=>e.data).join('');
+  if(!bits)throw new Error('Não foi possível gerar o código de barras.');
+  let mod=Math.floor(larg/(bits.length+20)*dpmm)/dpmm;if(mod<1/dpmm)mod=1/dpmm;   // +20 = zonas de silêncio
+  const bw=bits.length*mod,x0=(W-bw)/2,by=y+H*0.025,bh=Math.max(7,H*0.3);
+  for(let i=0;i<bits.length;){if(bits[i]==='1'){let j=i;while(bits[j]==='1')j++;pdf.rect(x0+i*mod,by,(j-i)*mod,bh,'F');i=j}else i++}
+  y=by+bh;
+  // dados da bobina
+  const linhas=[`Peso: ${nf(r.peso,2)} kg   Boca: ${nf(r.boca)} cm   Esp.: ${nf(r.espessura)} µm`,
+                `Extrusora: ${r.maquina||'-'}`,
+                `Extrusor: ${nomeDe(r.mat,r.nome)} (${r.mat})`];
+  const resto=H-m-y;let ls=Math.min(12,resto/(linhas.length*1.3*PT));
+  ls=Math.min(...linhas.map((t,i)=>fit(t,larg,ls,i===0)));
+  linhas.forEach((t,i)=>{pdf.setFont('helvetica',i===0?'bold':'normal');pdf.setFontSize(ls);y+=ls*PT*1.3;pdf.text(t,m,y)});
+  return pdf;
+}
 /* etiqueta: abre o PDF numa nova aba, pronto para imprimir */
 async function etiqueta(codigo){
   const aba=window.open('','_blank');
   try{
     const r=S.ult?.codigo===codigo?S.ult:await acharBobina(codigo);if(!r)throw new Error('Bobina não encontrada');
     const {jsPDF}=await libPdf();const JB=await libBar();
-    const c=document.createElement('canvas');JB(c,r.codigo,{format:'CODE128',height:80,displayValue:false,margin:0,width:3});
-    const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:[100,60]});
-    pdf.setFont('helvetica','bold');pdf.setFontSize(9);pdf.text('BOBINA MÃE',5,7);
-    pdf.setFontSize(18);pdf.text(r.codigo,5,16);
-    pdf.addImage(c.toDataURL('image/png'),'PNG',5,19,90,16);
-    pdf.setFont('helvetica','normal');pdf.setFontSize(10);
-    pdf.text(`Peso: ${nf(r.peso,2)} kg   Boca: ${nf(r.boca)} cm   Esp.: ${nf(r.espessura)} µm`,5,42);
-    pdf.text(`Data: ${br(r.data)}   Turno: ${TUR[r.turno]}   Extrusora: ${r.maquina||'-'}`,5,48);
-    pdf.text(`Extrusor: ${nomeDe(r.mat,r.nome)} (${r.mat})`,5,54);
+    const pdf=etiquetaPdf(jsPDF,JB,r);
     pdf.autoPrint();
     if(aba){aba.location.href=pdf.output('bloburl')}else salvar('etiqueta-'+r.codigo+'.pdf',pdf.output('blob'));
   }catch(e){aba?.close();toast(e.message,true)}
