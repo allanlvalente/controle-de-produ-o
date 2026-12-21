@@ -34,6 +34,7 @@ function erroTxt(e){
   if(/banned/i.test(m))return 'Seu acesso está bloqueado. Fale com o usuário master.';
   if(/row-level security|permission denied/i.test(m))return 'Sem permissão para esta ação.';
   if(/JWT expired/i.test(m))return 'Sua sessão expirou. Entre de novo.';
+  if(/cancelar_lancamento/i.test(m))return 'O banco de dados precisa ser atualizado: rode o arquivo atualizacao-02-cancelar-e-desfazer.sql no SQL Editor do Supabase.';
   if(/(column|coluna).*(status|pic_)|abrir_producao|fechar_producao|adicionar_bobina|Could not find the function|schema cache/i.test(m))return 'O banco de dados precisa ser atualizado: rode o arquivo atualizacao-01-producao-em-aberto.sql no SQL Editor do Supabase.';
   if(/Invalid API key/i.test(m))return 'Chave do Supabase inválida (Invalid API key). Confira a chave no config.js: deve ser a "anon public" ou a "publishable", copiada inteira, sem espaço ou ponto no final.';
   return m||'Erro desconhecido.';
@@ -48,7 +49,7 @@ const VIEWS=[['painel','Painel',()=>true],['extrusao','Extrusão',()=>P(S.me,'ex
 const perfil=p=>({id:p.id,mat:p.mat,nome:p.nome,login:p.login,ativo:p.ativo,perm:{ext:p.perm_ext,pic:p.perm_pic,geral:p.perm_geral,master:p.perm_master}});
 
 /* ---------- conversão das linhas do banco ---------- */
-const canc=r=>({cancelado:!!r.cancelado,canceladoPor:r.cancelado_por,motivoCancel:r.motivo_cancel});
+const canc=r=>({cancelado:!!r.cancelado,canceladoPor:r.cancelado_por,canceladoEm:r.cancelado_em,motivoCancel:r.motivo_cancel,reativadoPor:r.reativado_por,reativadoEm:r.reativado_em});
 const rowB=r=>({id:r.codigo,codigo:r.codigo,seq:r.seq,mat:r.mat,data:r.data,turno:r.turno,maquina:r.maquina,peso:+r.peso,boca:+r.boca,espessura:+r.espessura,obs:r.obs||'',criado:r.criado_em,picStatus:r.pic_status||null,picMaquina:r.pic_maquina,picMat:r.pic_mat,picEm:r.pic_em,...canc(r)});
 const rowA=r=>({id:r.id,mat:r.mat,data:r.data,turno:r.turno,kg:+r.kg,obs:r.obs||'',criado:r.criado_em,...canc(r)});
 const rowP=r=>({id:r.id,mat:r.mat,data:r.data,turno:r.turno,maquina:r.maquina,bobinas:r.bobinas||[],codigos:r.codigos||[],itens:r.itens||[],caixas:+r.caixas,kg:+r.kg,pesoRodado:+r.peso_rodado,apara:+r.apara,obs:r.obs||'',criado:r.criado_em,status:r.status||'fechada',abertoEm:r.aberto_em,fechadoEm:r.fechado_em,...canc(r)});
@@ -579,11 +580,11 @@ async function rastrear(e){
 function relDados(F){
   const t=$('rl-tipo').value;let cols,rows;
   if(t==='bob'){const L=filtra(F.B,txtB);cols=['Código','Data','Turno','Extrusor','Matrícula','Extrusora','Peso (kg)','Boca (cm)','Espessura (µ)','Rodada na picotagem','Observação','Situação'];
-    rows=L.map(r=>({_r:r,_s:'bob',v:[r.codigo,br(r.data),TUR[r.turno],r.nome,r.mat,r.maquina||'',r.peso,r.boca,r.espessura,r.usos.length?'Sim':'Não',r.obs,r.cancelado?'Cancelado':'']}))}
+    rows=L.map(r=>({_r:r,_s:'bob',v:[r.codigo,br(r.data),TUR[r.turno],r.nome,r.mat,r.maquina||'',r.peso,r.boca,r.espessura,r.usos.length?'Sim':'Não',r.obs,sitTxt(r)]}))}
   else if(t==='apx'){const L=filtra(F.A,txtA);cols=['Data','Turno','Extrusor','Matrícula','Aparas (kg)','Motivo','Situação'];
-    rows=L.map(r=>({_r:r,_s:'apx',v:[br(r.data),TUR[r.turno],r.nome,r.mat,r.kg,r.obs,r.cancelado?'Cancelado':'']}))}
+    rows=L.map(r=>({_r:r,_s:'apx',v:[br(r.data),TUR[r.turno],r.nome,r.mat,r.kg,r.obs,sitTxt(r)]}))}
   else if(t==='pic'){const L=filtra(F.PC,txtP);cols=['Data','Turno','Picotador','Matrícula','Corte e solda','Medidas','Caixas','Kg produzido','Peso rodado (kg)','Aparas (kg)','Bobinas mães','Observação','Situação'];
-    rows=L.map(r=>({_r:r,_s:'pic',v:[br(r.data),TUR[r.turno],r.nome,r.mat,r.maquina||'',r.itens.map(i=>i.medida+' ('+i.caixas+' cx'+(i.peso_un?', '+String(i.peso_un).replace('.',',')+' g/un':'')+')').join('; '),r.caixas,r.kg,r.pesoRodado,r.apara,r.bobinas.map(b=>b.codigo+(b.situacao==='ficou'?' (ficou na máquina)':b.situacao==='terminou'?' (terminou)':'')).join('; ')||r.codigos.join('; '),r.obs,r.cancelado?'Cancelado':r.status==='aberta'?'Em aberto':'']}))}
+    rows=L.map(r=>({_r:r,_s:'pic',v:[br(r.data),TUR[r.turno],r.nome,r.mat,r.maquina||'',r.itens.map(i=>i.medida+' ('+i.caixas+' cx'+(i.peso_un?', '+String(i.peso_un).replace('.',',')+' g/un':'')+')').join('; '),r.caixas,r.kg,r.pesoRodado,r.apara,r.bobinas.map(b=>b.codigo+(b.situacao==='ficou'?' (ficou na máquina)':b.situacao==='terminou'?' (terminou)':'')).join('; ')||r.codigos.join('; '),r.obs,sitTxt(r)]}))}
   else if(t==='boca'){const PB=porBoca(filtra(F.PC,txtP).filter(ok));cols=['Boca (cm)','Caixas','Kg produzido','Bobinas que terminaram','Kg dessas bobinas','Rendimento'];
     rows=PB.map(o=>({v:[o.boca==null?'sem boca (antigo)':o.boca,o.cx,+o.kg.toFixed(2),o.nb,+o.kb.toFixed(2),pct(o.kg,o.kb)]}))}
   else if(t==='med'){const L=filtra(F.PC,txtP).filter(ok);const m={};L.forEach(r=>r.itens.forEach(i=>{const o=m[i.medida+'|'+r.mat]??={med:i.medida,nome:r.nome,mat:r.mat,cx:0,kg:0,n:0};o.cx+=+i.caixas||0;o.kg+=+i.kg||0;o.n++}));
@@ -594,6 +595,13 @@ function relDados(F){
 }
 const NUMC=new Set(['Boca (cm)','Bobinas que terminaram','Kg dessas bobinas','Rendimento','Peso (kg)','Boca (cm)','Espessura (µ)','Aparas (kg)','Caixas','Kg produzido','Peso rodado (kg)','Lançamentos','Kg','Bobinas','Kg extrusado','Aparas extrusão (kg)','Kg picotado','Aparas picotagem (kg)']);
 const INT=new Set(['Caixas','Lançamentos','Bobinas','Bobinas que terminaram']);
+/* situação do lançamento, com motivo e autor do cancelamento */
+function sitTxt(r){
+  if(r.cancelado)return 'Cancelado: '+(r.motivoCancel||'sem motivo')+' ('+nomeDe(r.canceladoPor)+(r.canceladoEm?', '+dataHora(r.canceladoEm):'')+')';
+  if(r.status==='aberta')return 'Em aberto';
+  if(r.reativadoPor)return 'Cancelamento desfeito ('+nomeDe(r.reativadoPor)+(r.reativadoEm?', '+dataHora(r.reativadoEm):'')+')';
+  return '';
+}
 function rRel(F){
   const {de,ate}=periodo();precisa(de,ate);
   const R=relDados(F),m=P(S.me,'master')&&['bob','apx','pic'].includes(R.t);
@@ -601,8 +609,9 @@ function rRel(F){
   $('rl-sub').textContent=`${R.rows.length} linhas · ${br(de)} a ${br(ate)}${op?' · '+nomeDe(op):''}${$('fl-tu').value?' · '+TUR[$('fl-tu').value]+' turno':''}`;
   const fmt=(c,v)=>typeof v==='number'?(INT.has(c)?ni(v):nf(v,2)):esc(v);
   $('rl-tab').innerHTML='<thead><tr>'+R.cols.map(c=>`<th class="${NUMC.has(c)?'n':''}">${esc(c)}</th>`).join('')+(m?'<th></th>':'')+'</tr></thead><tbody>'+
-    (R.rows.slice(0,500).map((r,i)=>`<tr class="${r._r?.cancelado?'cx':''}">${r.v.map((v,j)=>`<td class="${NUMC.has(R.cols[j])?'n':''}">${fmt(R.cols[j],v)}</td>`).join('')}${m?`<td>${r._r.cancelado||r._r.status==='aberta'?'':`<button class="lnk danger" data-cx="${i}">Cancelar</button>`}</td>`:''}</tr>`).join('')||`<tr><td colspan="${R.cols.length}" class="muted">Nenhum dado no período.</td></tr>`)+'</tbody>';
+    (R.rows.slice(0,500).map((r,i)=>`<tr class="${r._r?.cancelado?'cx':''}">${r.v.map((v,j)=>`<td class="${NUMC.has(R.cols[j])?'n':''}">${fmt(R.cols[j],v)}</td>`).join('')}${m?`<td class="ac">${r._r.status==='aberta'?'':r._r.cancelado?`<button class="lnk" data-rv="${i}">Desfazer cancelamento</button>`:`<button class="lnk danger" data-cx="${i}">Cancelar</button>`}</td>`:''}</tr>`).join('')||`<tr><td colspan="${R.cols.length}" class="muted">Nenhum dado no período.</td></tr>`)+'</tbody>';
   if(R.rows.length>500)$('rl-sub').textContent+=' · tela mostra 500; os arquivos levam todas';
+  if(P(S.me,'master')&&!m)$('rl-sub').textContent+=' · este relatório é um resumo: para cancelar ou desfazer, abra Bobinas extrusadas, Aparas da extrusão ou Produção de picotagem';
   rRel.last=R;
 }
 async function exportar(tipo){
@@ -622,15 +631,25 @@ async function exportar(tipo){
       salvar(nome+'.pdf',pdf.output('blob'));}
   }catch(e){toast(e.message,true)}
 }
-async function cancelar(i){
-  const r=rRel.last?.rows[i];if(!r?._r)return;const x=r._r;
-  const why=await ask('Cancelar lançamento','O lançamento fica no histórico marcado como cancelado e sai dos totais.','Motivo do cancelamento','');if(why===null)return;
-  const c={cancelado:true,cancelado_por:S.me.mat,cancelado_em:new Date().toISOString(),motivo_cancel:why};
+/* cancelar (com motivo obrigatório) ou desfazer o cancelamento */
+async function cancelar(i,desfazer){
+  const r=rRel.last?.rows[i];if(!r?._r)return;const x=r._r,id=r._s==='bob'?x.codigo:x.id;
+  const oQue=r._s==='bob'?'a bobina '+x.codigo:r._s==='apx'?'as aparas de '+nomeDe(x.mat)+' ('+br(x.data)+')':'a produção de '+nomeDe(x.mat)+' na '+x.maquina+' ('+br(x.data)+')';
+  let why='';
+  if(desfazer){
+    if(await ask('Desfazer o cancelamento?',`${oQue[0].toUpperCase()+oQue.slice(1)} volta a valer e entra de novo nos totais.${r._s==='pic'?' As bobinas mães voltam para a situação que essa produção deixou.':''} Motivo do cancelamento: ${x.motivoCancel||'–'}.`)===null)return;
+  }else{
+    for(;;){
+      why=await ask('Cancelar '+oQue+'?',`O lançamento fica no histórico como cancelado e sai dos totais. Dá para desfazer depois.${r._s==='pic'?' As bobinas mães voltam para onde estavam antes dessa produção.':''}`,'Motivo do cancelamento (obrigatório)','');
+      if(why===null)return;if(why.trim().length>=3)break;toast('Escreva o motivo do cancelamento.',true);
+    }
+  }
   try{
-    if(r._s==='bob'){const d=await q(sb.from('bobinas').update(c).eq('codigo',x.codigo).select().single());S.B.set(d.codigo,rowB(d))}
-    else if(r._s==='apx'){const d=await q(sb.from('aparas_ext').update(c).eq('id',x.id).select().single());S.A.set(d.id,rowA(d))}
-    else{const d=await q(sb.from('picotagem').update(c).eq('id',x.id).select().single());S.PC.set(d.id,rowP(d))}
-    toast('Lançamento cancelado');render();
+    await q(sb.rpc('cancelar_lancamento',{p_tipo:r._s,p_id:String(id),p_motivo:why,p_cancelar:!desfazer}));
+    if(r._s==='bob'){const d=await q(sb.from('bobinas').select('*').eq('codigo',id).single());S.B.set(d.codigo,rowB(d))}
+    else if(r._s==='apx'){const d=await q(sb.from('aparas_ext').select('*').eq('id',id).single());S.A.set(d.id,rowA(d))}
+    else{const d=await q(sb.from('picotagem').select('*').eq('id',id).single());S.PC.set(d.id,rowP(d));try{await carregarAbertas()}catch{}}
+    toast(desfazer?'Cancelamento desfeito':'Lançamento cancelado');render();
   }catch(e){toast(erroTxt(e),true)}
 }
 
@@ -664,9 +683,10 @@ async function novoUsuario(e,master){
   }catch(x){err.textContent=erroTxt(x)}finally{btn.disabled=false}
 }
 function ask(t,p,l,v,pw){return new Promise(res=>{const d=$('dlg');$('dlg-t').textContent=t;$('dlg-p').textContent=p||'';$('dlg-l').textContent=l||'';$('dlg-in-w').hidden=!l;$('dlg-in').type=pw?'password':'text';$('dlg-in').value=v||'';$('dlg-err').textContent='';
-  const done=x=>{res(x);$('dlg-ok').onclick=$('dlg-no').onclick=null;d.close()};
+  const done=x=>{res(x);$('dlg-ok').onclick=$('dlg-no').onclick=d.onclose=null;d.close()};
   $('dlg-no').onclick=()=>done(null);$('dlg-ok').onclick=ev=>{ev.preventDefault();if(pw&&$('dlg-in').value.length<6){$('dlg-err').textContent='Mínimo de 6 caracteres.';return}done(l?$('dlg-in').value.trim():'')};
-  d.onclose=()=>res(null);try{d.showModal()}catch{d.setAttribute('open','')};if(l)setTimeout(()=>$('dlg-in').focus(),30)})}
+  /* "if(!d.open)": ignora o aviso de fechamento atrasado de uma janela anterior */
+  d.onclose=()=>{if(!d.open)res(null)};try{d.showModal()}catch{d.setAttribute('open','')};if(l)setTimeout(()=>$('dlg-in').focus(),30)})}
 async function userAct(el){
   const run=async(fn,m)=>{try{await fn();await carregarUsuarios();render();toast(m)}catch(e){toast(erroTxt(e),true)}};
   const masters=()=>Object.values(S.users).filter(x=>x.ativo&&x.perm.master).length;
@@ -718,7 +738,8 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
   if(b.dataset.lib)liberar(b.dataset.lib,b.dataset.fin==='1');
   if(b.dataset.exp)exportar(b.dataset.exp);
   if(b.dataset.rmq!=null){const k=b.dataset.mt;removeMaq(k,MQ[k].lista()[+b.dataset.rmq])}
-  if(b.dataset.cx!=null)cancelar(+b.dataset.cx);
+  if(b.dataset.cx!=null)cancelar(+b.dataset.cx,false);
+  if(b.dataset.rv!=null)cancelar(+b.dataset.rv,true);
   if(b.dataset.ua||b.dataset.us||b.dataset.un)userAct(b);
 });
 document.addEventListener('change',async e=>{const t=e.target;if(!t.dataset.um)return;const u=S.users[t.dataset.um];if(!u)return;
