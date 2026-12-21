@@ -34,6 +34,7 @@ function erroTxt(e){
   if(/banned/i.test(m))return 'Seu acesso está bloqueado. Fale com o usuário master.';
   if(/row-level security|permission denied/i.test(m))return 'Sem permissão para esta ação.';
   if(/JWT expired/i.test(m))return 'Sua sessão expirou. Entre de novo.';
+  if(/Invalid API key/i.test(m))return 'Chave do Supabase inválida (Invalid API key). Confira a chave no config.js: deve ser a "anon public" ou a "publishable", copiada inteira, sem espaço ou ponto no final.';
   return m||'Erro desconhecido.';
 }
 async function q(promise){const {data,error}=await promise;if(error)throw error;return data}
@@ -562,7 +563,10 @@ async function start(){
   const C=window.CONFIG;
   if(!C||!C.url||/COLE_AQUI/.test(C.url+C.key)){msg('Configuração pendente','Abra o arquivo config.js e cole a Project URL e a chave anon do seu projeto Supabase.');return}
   if(!window.supabase?.createClient){msg('Sem conexão','Não foi possível carregar o sistema. Verifique a internet e recarregue a página.');return}
-  sb=window.supabase.createClient(C.url,C.key,{auth:{persistSession:true,autoRefreshToken:true}});
+  /* tolera erros comuns de cópia: espaços, /rest/v1 no fim do endereço, ponto no fim da chave */
+  const url=String(C.url).trim().replace(/\/(rest|auth)\/v1\/?.*$/,'').replace(/\/+$/,'');
+  const key=String(C.key).trim().replace(/[.\s]+$/,'');
+  sb=window.supabase.createClient(url,key,{auth:{persistSession:true,autoRefreshToken:true}});
   const {data:{session}}=await sb.auth.getSession();
   if(session)await entrar();else await telaEntrada();
   setInterval(atualizar,60000);

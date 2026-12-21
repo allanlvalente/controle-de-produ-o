@@ -7,8 +7,8 @@
 // NUNCA cole aqui a chave "service_role" / "secret".
 // =====================================================================
 window.CONFIG = {
-  url: 'https://oorfmqwmdlcuauhtqvvs.supabase.co/rest/v1/',
-  key: 'sb_publishable_HlQW8PcfYrHxb6M2q6Bfig_UbD5X2-L.',
+  url: 'https://oorfmqwmdlcuauhtqvvs.supabase.co',
+  key: 'sb_publishable_HlQW8PcfYrHxb6M2q6Bfig_UbD5X2-L',
 
   // Sai sozinho depois de X minutos sem uso (computador compartilhado)
   inatividadeMin: 20
