@@ -18,7 +18,7 @@ const TUR={'1':'1º','2':'2º','3':'3º'};
 const turnoAgora=()=>{const h=new Date().getHours();return h>=6&&h<14?'1':h>=14&&h<22?'2':'3'};
 const dataTurno=()=>new Date().getHours()<6?addD(hoje(),-1):hoje();
 function semana(s){const [y,m,d]=s.split('-').map(Number);const t=new Date(Date.UTC(y,m-1,d));const wd=t.getUTCDay()||7;t.setUTCDate(t.getUTCDate()+4-wd);const y0=new Date(Date.UTC(t.getUTCFullYear(),0,1));return t.getUTCFullYear()+'-W'+pad(Math.ceil(((t-y0)/864e5+1)/7))}
-function parseCod(c){const m=String(c||'').trim().toUpperCase().replace(/\s/g,'').match(/^BM-?(\d{2})(\d{2})-?(\d{3})-?(\d{3})$/);return m?{codigo:'BM-'+m[1]+m[2]+'-'+m[3]+'-'+m[4]}:null}
+function parseCod(c){const m=String(c||'').trim().toUpperCase().replace(/\s/g,'').match(/BM-?(\d{2})(\d{2})-?(\d{3})-?(\d{3})$/);return m?{codigo:'BM-'+m[1]+m[2]+'-'+m[3]+'-'+m[4]}:null}
 const EMAIL=l=>String(l).trim().toLowerCase()+'@producao.local';
 
 let sb=null;
@@ -34,9 +34,8 @@ function erroTxt(e){
   if(/banned/i.test(m))return 'Seu acesso está bloqueado. Fale com o usuário master.';
   if(/row-level security|permission denied/i.test(m))return 'Sem permissão para esta ação.';
   if(/JWT expired/i.test(m))return 'Sua sessão expirou. Entre de novo.';
-  if(/fechar_bobina|encerrar_producao|(column|coluna).*saldo/i.test(m))return 'O banco de dados precisa ser atualizado: rode o arquivo atualizacao-03-aproveitamento-por-bobina.sql no SQL Editor do Supabase.';
-  if(/cancelar_lancamento/i.test(m))return 'O banco de dados precisa ser atualizado: rode o arquivo atualizacao-02-cancelar-e-desfazer.sql no SQL Editor do Supabase.';
-  if(/(column|coluna).*(status|pic_)|abrir_producao|fechar_producao|adicionar_bobina|Could not find the function|schema cache/i.test(m))return 'O banco de dados precisa ser atualizado: rode o arquivo atualizacao-01-producao-em-aberto.sql no SQL Editor do Supabase.';
+  if(/Could not query the database/i.test(m))return 'O banco de dados está fora do ar no momento. Aguarde alguns minutos e tente de novo.';
+  if(/Could not find the|schema cache|(column|function|relation) .*does not exist/i.test(m))return 'O banco de dados está desatualizado. Avise o responsável pelo app: ele deve rodar o arquivo banco.sql mais novo, inteiro, no Supabase (não rode os arquivos de atualização antigos).';
   if(/Invalid API key/i.test(m))return 'Chave do Supabase inválida (Invalid API key). Confira a chave no config.js: deve ser a "anon public" ou a "publishable", copiada inteira, sem espaço ou ponto no final.';
   return m||'Erro desconhecido.';
 }
@@ -59,7 +58,7 @@ const rowP=r=>({id:r.id,mat:r.mat,data:r.data,turno:r.turno,maquina:r.maquina,bo
 async function lerTudo(tabela,de,ate){
   const out=[];
   for(let i=0;;i+=1000){
-    const d=await q(sb.from(tabela).select('*').gte('data',de).lte('data',ate).order('data').range(i,i+999));
+    const d=await q(sb.from(tabela).select('*').gte('data',de).lte('data',ate).order('data').order(tabela==='bobinas'?'codigo':'id').range(i,i+999));
     out.push(...d);if(d.length<1000)break;
   }
   return out;
@@ -92,6 +91,8 @@ async function carregarMaquinas(){
 /* atualização automática a cada minuto (o que os outros lançaram) */
 async function atualizar(){
   if(!S.me||document.hidden)return;
+  if(venceu()){sairInativo();return}
+  virouTurno();
   try{
     await carregarUsuarios();
     const eu=Object.values(S.users).find(u=>u.id===S.me.id);
@@ -114,8 +115,8 @@ async function entrar(){
   const {data:{user}}=await sb.auth.getUser();
   if(!user){telaEntrada();return}
   let p;try{p=await q(sb.from('perfis').select('*').eq('id',user.id).maybeSingle())}catch(e){msg('Erro ao carregar seu usuário',erroTxt(e));return}
-  if(!p||!p.ativo){await sb.auth.signOut();await telaEntrada();toast(p?'Seu acesso está bloqueado. Fale com o usuário master.':'Usuário sem cadastro no aplicativo.',true);return}
-  S.me=perfil(p);S.view=null;S.B.clear();S.A.clear();S.PC.clear();S.lo=S.hi=null;
+  if(!p||!p.ativo){await encerraSessao();await telaEntrada();toast(p?'Seu acesso está bloqueado. Fale com o usuário master.':'Usuário sem cadastro no aplicativo.',true);return}
+  S.me=perfil(p);S.view=null;limpaTela();ultUso=Date.now();mexeu();S.B.clear();S.A.clear();S.PC.clear();S.lo=S.hi=null;
   msg('Carregando…','Buscando os dados da produção.');
   try{await Promise.all([carregarUsuarios(),carregarMaquinas()]);await carregarAbertas()}catch(e){msg('Erro ao carregar',erroTxt(e));return}
   setDefaults();showApp();
@@ -131,13 +132,25 @@ async function login(e){
   }catch(x){err.textContent=erroTxt(x)}finally{btn.disabled=false}
 }
 async function logout(m){
-  S.me=null;try{await sb.auth.signOut()}catch{}
+  S.me=null;clearTimeout(idleT);await encerraSessao();
   $('lg-pass').value='';await telaEntrada();if(m)toast(m,true);
 }
-/* sai sozinho após inatividade */
-let idleT;
-function mexeu(){clearTimeout(idleT);if(S.me)idleT=setTimeout(()=>logout('Você saiu por inatividade.'),(window.CONFIG.inatividadeMin||20)*60000)}
-for(const ev of ['pointerdown','keydown','scroll'])addEventListener(ev,mexeu,{passive:true,capture:true});
+/* encerra só neste computador e funciona também sem internet */
+const apagaChaves=st=>{try{for(const k of Object.keys(st))if(/^sb-.*-auth-token/.test(k))st.removeItem(k)}catch{}};
+async function encerraSessao(){try{await sb.auth.signOut({scope:'local'})}catch{}apagaChaves(sessionStorage)}
+/* o que o operador anterior leu ou digitou não passa para o próximo */
+function limpaTela(){
+  S.pb=[];S.fb=null;S.piId=null;S.ult=null;$('ex-ult').hidden=true;$('av-turno').hidden=true;
+  for(const id of ['ex-peso','ex-boca','ex-esp','ex-obs','ax-kg','ax-obs','pc-cod','pc-obs','pc-ap'])$(id).value='';
+  for(const id of ['ex-err','ax-err','pc-err','pc-cerr'])$(id).textContent='';
+}
+/* sai sozinho após inatividade: só conta o uso de verdade (clique, tecla, roda do mouse, toque) */
+let idleT,ultUso=0;
+const LIM=()=>(window.CONFIG.inatividadeMin||20)*60000;
+const venceu=()=>!!S.me&&Date.now()-ultUso>=LIM();
+const sairInativo=()=>logout('Você saiu por inatividade.');
+function mexeu(){if(!S.me)return;if(venceu()){sairInativo();return}ultUso=Date.now();clearTimeout(idleT);idleT=setTimeout(sairInativo,LIM())}
+for(const ev of ['pointerdown','keydown','wheel','touchmove'])addEventListener(ev,mexeu,{passive:true,capture:true});
 
 /* ---------- telas ---------- */
 function showApp(){
@@ -151,7 +164,7 @@ function showApp(){
   for(const v of VIEWS)$('v-'+v[0]).hidden=v[0]!==S.view;
   $('filtros').hidden=!['painel','relatorios'].includes(S.view);
   $('fl-op-w').hidden=!geral();
-  fillOps();render();mexeu();
+  fillOps();render();
 }
 function go(v){S.view=v;showApp();scrollTo(0,0)}
 
@@ -191,9 +204,9 @@ function flat(){
   return {B,A,PC,med:[...med]};
 }
 function periodo(){
-  const p=$('fl-per').value,t=hoje();let de=$('fl-de').value,ate=$('fl-ate').value;
+  const p=$('fl-per').value,t=dataTurno();let de=$('fl-de').value,ate=$('fl-ate').value;
   if(p==='hoje'){de=ate=t}else if(p==='ontem'){de=ate=addD(t,-1)}else if(p==='7'){de=addD(t,-6);ate=t}else if(p==='30'){de=addD(t,-29);ate=t}
-  else if(p==='mes'){de=t.slice(0,8)+'01';ate=t}else if(p==='mesant'){const d=new Date();de=ymd(new Date(d.getFullYear(),d.getMonth()-1,1));ate=ymd(new Date(d.getFullYear(),d.getMonth(),0))}
+  else if(p==='mes'){de=t.slice(0,8)+'01';ate=t}else if(p==='mesant'){const [y,m]=t.split('-').map(Number);de=ymd(new Date(y,m-2,1));ate=ymd(new Date(y,m-1,0))}
   if(p!=='pers'){$('fl-de').value=de;$('fl-ate').value=ate}
   if(!de)de=addD(t,-6);if(!ate)ate=t;if(de>ate)[de,ate]=[ate,de];
   return {de,ate};
@@ -428,14 +441,14 @@ function calcIt(it){const cx=Math.round(nfx(it.caixas)),pu=nfx(it.peso_un),ok=nf
 /* rascunho da bobina que está sendo preenchida, guardado no computador (não perde se a página recarregar) */
 const RK=(id,cod)=>'pic-rascunho-'+id+'-'+cod;
 function lerRasc(id,cod){try{return JSON.parse(localStorage.getItem(RK(id,cod)))}catch{return null}}
-function guardaRasc(){const p=minha();if(!p||!S.fb)return;try{localStorage.setItem(RK(p.id,S.fb),JSON.stringify({pi:S.pi,sit:S.sit,ap:$('pc-ap').value}))}catch{}}
+function guardaRasc(){const p=minha();if(!p||!S.fb||fechou(p.bobinas.find(b=>b.codigo===S.fb)))return;try{localStorage.setItem(RK(p.id,S.fb),JSON.stringify({pi:S.pi,sit:S.sit,ap:$('pc-ap').value}))}catch{}}
 function apagaRasc(id,cod){try{for(const k of Object.keys(localStorage))if(k.startsWith(cod?RK(id,cod):'pic-rascunho-'+id))localStorage.removeItem(k)}catch{}}
 
 async function carregarAbertas(){
   const [a,n]=await Promise.all([
     q(sb.from('picotagem').select('*').eq('status','aberta').eq('cancelado',false)),
-    q(sb.from('bobinas').select('codigo,boca,peso,saldo,espessura,maquina,mat,pic_status,pic_maquina,pic_mat,pic_em').in('pic_status',['em_uso','na_maquina']))]);
-  S.AB=a.map(rowP);S.NM=n;S.AB.forEach(p=>S.PC.set(p.id,p));
+    q(sb.from('bobinas').select('codigo,boca,peso,saldo,espessura,maquina,mat,pic_status,pic_maquina,pic_mat,pic_em,cancelado').in('pic_status',['em_uso','na_maquina']))]);
+  S.AB=a.map(rowP);S.NM=n.filter(b=>!(b.cancelado&&b.pic_status==='na_maquina'));S.AB.forEach(p=>S.PC.set(p.id,p));
   for(const id of [...S.PC.keys()]){const p=S.PC.get(id);if(p.status==='aberta'&&!S.AB.some(x=>x.id===id))S.PC.delete(id)}
 }
 async function aposPic(r){const p=rowP(Array.isArray(r)?r[0]:r);S.PC.set(p.id,p);try{await carregarAbertas()}catch{}render();return p}
@@ -449,7 +462,7 @@ function avisoBob(b,maq){
 }
 async function addBobina(){
   const er=$('pc-cerr');er.textContent='';const p=parseCod($('pc-cod').value);
-  if(!p){er.textContent='Código inválido. Formato: BM-2651-007-012';return}
+  if(!p){er.textContent='Código inválido. Formato: BM-2651-007-012';$('pc-cod').focus();$('pc-cod').select();return}
   const ab=minha();$('pc-add').disabled=true;
   try{
     if(ab){
@@ -465,7 +478,7 @@ async function addBobina(){
       rPicForm();
     }
     $('pc-cod').value='';$('pc-cod').focus();
-  }catch(x){er.textContent=erroTxt(x)}finally{$('pc-add').disabled=false}
+  }catch(x){er.textContent=erroTxt(x)}finally{$('pc-add').disabled=false;$('pc-cod').focus();$('pc-cod').select()}
 }
 async function tirarBobina(cod){
   const ab=minha();
@@ -487,7 +500,8 @@ function bobChips(L,fe){
 /* abre o preenchimento de uma bobina (novo ou correção) */
 function abreBob(cod){
   const ab=minha(),b=ab?.bobinas.find(x=>x.codigo===cod);if(!b)return;
-  const r=lerRasc(ab.id,cod)||(fechou(b)?{pi:b.itens.map(i=>({comprimento:String(i.comprimento),caixas:String(i.caixas),peso_un:String(i.peso_un)})),sit:b.situacao,ap:String(+b.apara)}:null);
+  /* correção parte sempre do que está salvo; rascunho só vale para bobina ainda não fechada */
+  const r=(fechou(b)?{pi:b.itens.map(i=>({comprimento:String(i.comprimento),caixas:String(i.caixas),peso_un:String(i.peso_un)})),sit:b.situacao,ap:String(+b.apara)}:lerRasc(ab.id,cod));
   S.fb=cod;S.pi=r?.pi?.length?r.pi:[novoIt()];S.sit=r?.sit||'';$('pc-ap').value=r?.ap||'';$('pc-itens').dataset.sig='';$('pc-err').textContent='';
   document.querySelectorAll('[name=pc-sit]').forEach(e=>e.checked=e.value===S.sit);
   rPicForm();$('pc-fb').scrollIntoView({block:'start',behavior:'smooth'});
@@ -531,6 +545,7 @@ function rPicForm(){
   document.querySelectorAll('#f-pic .pc-ab').forEach(e=>e.hidden=fe);
   document.querySelectorAll('#f-pic .pc-fe').forEach(e=>e.hidden=!fe||!!fb);
   $('pc-fb').hidden=$('pc-volta').hidden=!fb;
+  $('pc-volta').textContent=fb&&!fechou(ab.bobinas.find(b=>b.codigo===fb))?'Voltar (o que digitou fica guardado)':'Voltar sem salvar';
   $('pc-cab').hidden=!fe;$('pc-btn').textContent=fb?'Salvar bobina':fe?'Encerrar turno':'Abrir produção';
   $('pc-codtxt').textContent=fe?'(leia aqui a próxima bobina que entrar na máquina)':'(leia o código de barras da etiqueta ou digite)';
   if(fe){
@@ -599,7 +614,7 @@ async function encerrar(ab){
 
 /* ---------- rastrear ---------- */
 async function rastrear(e){
-  e?.preventDefault();const out=$('rs-res');const p=parseCod($('rs-cod').value);
+  e?.preventDefault();const out=$('rs-res');const p=parseCod($('rs-cod').value);$('rs-cod').select();
   if(!p){out.innerHTML='<p class="err">Código inválido. Formato: BM-2651-007-012</p>';return}
   out.innerHTML='<p class="muted">Buscando…</p>';
   try{
@@ -611,6 +626,7 @@ async function rastrear(e){
       :st==='na_maquina'?`<span class="tag a">Ficou na máquina</span> ${esc(b.picMaquina)} · deixada por ${esc(nomeDe(b.picMat))} em ${dataHora(b.picEm)}`
       :st==='finalizada'?`<span class="tag">Finalizada</span>${b.picEm?' em '+dataHora(b.picEm):''}`:'Disponível — ainda não entrou na picotagem';
     const acoes=ms&&st==='na_maquina'?`<button class="lnk" data-lib="${esc(b.codigo)}" data-fin="1">Marcar como terminada</button><button class="lnk danger" data-lib="${esc(b.codigo)}" data-fin="0">Tirar da máquina (fica disponível)</button>`
+      :ms&&st==='finalizada'&&usos.some(u=>!u.cancelado&&u.bobinas.some(y=>y.codigo===b.codigo&&y.situacao==='terminou'))?'<small class="muted">Terminou por engano? Cancele a produção em Relatórios: o saldo volta certo.</small>'
       :ms&&st==='finalizada'?`<button class="lnk danger" data-lib="${esc(b.codigo)}" data-fin="0">Liberar de novo (fica disponível)</button>`:'';
     const doUso=u=>u.bobinas.find(y=>y.codigo===b.codigo),val=usos.filter(u=>!u.cancelado&&doUso(u)?.situacao),todos=val.length&&val.every(u=>fechou(doUso(u)));
     const kgB=sum(val,u=>doUso(u).kg),apB=sum(val,u=>doUso(u).apara),fim=st==='finalizada';
@@ -775,6 +791,7 @@ $('f-ras').addEventListener('submit',rastrear);
 $('f-maq').addEventListener('submit',e=>addMaq(e,'ext'));
 $('f-maqcs').addEventListener('submit',e=>addMaq(e,'cs'));
 $('sair').addEventListener('click',()=>logout());
+$('av-turno-ok').addEventListener('click',()=>$('av-turno').hidden=true);
 $('minha-senha').addEventListener('click',minhaSenha);
 $('pc-add').addEventListener('click',addBobina);
 $('pc-cod').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();addBobina()}});
@@ -812,7 +829,15 @@ document.addEventListener('change',async e=>{const t=e.target;if(!t.dataset.um)r
   try{await q(sb.from('perfis').update({['perm_'+t.dataset.up]:t.checked}).eq('id',u.id));await carregarUsuarios();toast('Acesso de '+u.nome+' atualizado')}catch(x){t.checked=!t.checked;toast(erroTxt(x),true)}});
 
 /* ---------- início ---------- */
-function setDefaults(){for(const p of ['ex','ax','pc']){$(p+'-data').value=dataTurno();$(p+'-turno').value=turnoAgora()}}
+function setDefaults(){S.pad=[dataTurno(),turnoAgora()];for(const p of ['ex','ax','pc']){$(p+'-data').value=S.pad[0];$(p+'-turno').value=S.pad[1]}}
+/* virou o turno com o app aberto: atualiza os campos que ninguém mexeu e avisa */
+function virouTurno(){
+  const [d,t]=S.pad||[],nd=dataTurno(),nt=turnoAgora();if(d===nd&&t===nt)return;
+  S.pad=[nd,nt];
+  for(const [p,campo] of [['ex','ex-peso'],['ax','ax-kg'],['pc',null]])
+    if($(p+'-data').value===d&&$(p+'-turno').value===t&&!(campo&&$(campo).value)&&!(p==='pc'&&S.pb.length)){$(p+'-data').value=nd;$(p+'-turno').value=nt}
+  $('av-turno-t').textContent='Começou o '+TUR[nt]+' turno. Confira os campos Data e Turno antes de salvar.';$('av-turno').hidden=false;
+}
 async function start(){
   setDefaults();rPicForm();periodo();
   const C=window.CONFIG;
@@ -821,7 +846,8 @@ async function start(){
   /* tolera erros comuns de cópia: espaços, /rest/v1 no fim do endereço, ponto no fim da chave */
   const url=String(C.url).trim().replace(/\/(rest|auth)\/v1\/?.*$/,'').replace(/\/+$/,'');
   const key=String(C.key).trim().replace(/[.\s]+$/,'');
-  sb=window.supabase.createClient(url,key,{auth:{persistSession:true,autoRefreshToken:true}});
+  sb=window.supabase.createClient(url,key,{auth:{persistSession:true,autoRefreshToken:true,storage:window.sessionStorage}});
+  apagaChaves(localStorage); /* sessões guardadas pela versão antiga */
   const {data:{session}}=await sb.auth.getSession();
   if(session)await entrar();else await telaEntrada();
   setInterval(atualizar,60000);
