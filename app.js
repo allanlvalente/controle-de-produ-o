@@ -45,7 +45,7 @@ async function q(promise){const {data,error}=await promise;if(error)throw error;
 const P=(u,p)=>!!u&&(u.perm?.master||!!u.perm?.[p]);
 const geral=()=>P(S.me,'geral');
 const nomeDe=(mat,f)=>S.users[mat]?.nome||f||('Matrícula '+mat);
-const VIEWS=[['painel','Painel',()=>true],['extrusao','Extrusão',()=>P(S.me,'ext')],['picotagem','Picotagem',()=>P(S.me,'pic')],['rastrear','Rastrear bobina',()=>true],['relatorios','Relatórios',()=>true],['usuarios','Usuários',()=>P(S.me,'master')]];
+const VIEWS=[['painel','Painel',()=>true],['extrusao','Extrusão',()=>P(S.me,'ext')],['picotagem','Picotagem',()=>P(S.me,'pic')],['calculadora','Calculadora',()=>P(S.me,'ext')],['rastrear','Rastrear bobina',()=>true],['relatorios','Relatórios',()=>true],['usuarios','Usuários',()=>P(S.me,'master')]];
 const perfil=p=>({id:p.id,mat:p.mat,nome:p.nome,login:p.login,ativo:p.ativo,perm:{ext:p.perm_ext,pic:p.perm_pic,geral:p.perm_geral,master:p.perm_master}});
 
 /* ---------- conversão das linhas do banco ---------- */
@@ -140,6 +140,7 @@ const apagaChaves=st=>{try{for(const k of Object.keys(st))if(/^sb-.*-auth-token/
 async function encerraSessao(){try{await sb.auth.signOut({scope:'local'})}catch{}apagaChaves(sessionStorage)}
 /* o que o operador anterior leu ou digitou não passa para o próximo */
 function limpaTela(){
+  window.zeraCalculadora?.();
   S.pb=[];S.fb=null;S.piId=null;S.ult=null;$('ex-ult').hidden=true;$('av-turno').hidden=true;
   for(const id of ['ex-peso','ex-boca','ex-esp','ex-obs','ax-kg','ax-obs','pc-cod','pc-obs','pc-ap'])$(id).value='';
   for(const id of ['ex-err','ax-err','pc-err','pc-cerr'])$(id).textContent='';
@@ -706,7 +707,7 @@ async function exportar(tipo){
     if(tipo==='pdf'){const {jsPDF}=await libPdf();const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
       pdf.setFont('helvetica','bold');pdf.setFontSize(15);pdf.text(R.titulo,12,14);pdf.setFont('helvetica','normal');pdf.setFontSize(10);
       pdf.text(`Período: ${br(de)} a ${br(ate)} · Gerado por ${S.me.nome} em ${new Date().toLocaleString('pt-BR')}`,12,20);
-      pdf.autoTable({startY:25,head:[R.cols],body:R.rows.map(r=>r.v.map((v,j)=>typeof v==='number'?(INT.has(R.cols[j])?ni(v):nf(v,2)):String(v??''))),styles:{fontSize:8,cellPadding:1.6},headStyles:{fillColor:[0,168,98]},margin:{left:12,right:12}});
+      pdf.autoTable({startY:25,head:[R.cols],body:R.rows.map(r=>r.v.map((v,j)=>typeof v==='number'?(INT.has(R.cols[j])?ni(v):nf(v,2)):String(v??''))),styles:{fontSize:8,cellPadding:1.6},headStyles:{fillColor:[2,10,153]},margin:{left:12,right:12}});
       salvar(nome+'.pdf',pdf.output('blob'));}
   }catch(e){toast(e.message,true)}
 }
