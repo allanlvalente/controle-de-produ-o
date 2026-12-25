@@ -153,7 +153,7 @@ async function encerraSessao(){try{await sb.auth.signOut({scope:'local'})}catch{
 /* o que o operador anterior leu ou digitou não passa para o próximo */
 function limpaTela(){
   window.zeraCalculadora?.();
-  S.pb=[];S.fb=null;S.piId=null;S.ult=null;$('ex-ult').hidden=true;$('av-turno').hidden=true;
+  S.pb=[];S.fb=null;S.piId=null;S.ult=null;S.sol=null;$('ex-ult').hidden=true;$('av-turno').hidden=true;
   for(const id of ['ex-peso','ex-boca','ex-esp','ex-obs','ax-kg','ax-obs','pc-cod','pc-obs','pc-ap'])$(id).value='';
   for(const id of ['ex-err','ax-err','pc-err','pc-cerr','us-err'])$(id).textContent='';
   /* máquina, filtros, relatório e rastreio voltam ao padrão: cada um escolhe a sua máquina */
@@ -275,22 +275,22 @@ function render(){
   if(S.view==='usuarios'){rUsers();rMaq()}
 }
 function resumoOps(B,A,PC){
-  const m={};const g=k=>m[k]??={mat:k,nome:nomeDe(k),bob:0,kg:0,apx:0,cx:0,kgp:0,rod:0,app:0};
+  const m={};const g=k=>m[k]??={mat:k,nome:nomeDe(k),bob:0,kg:0,apx:0,I:[],kgp:0,rod:0,app:0};
   B.filter(ok).forEach(r=>{const o=g(r.mat);o.bob++;o.kg+=r.peso});
   A.filter(ok).forEach(r=>g(r.mat).apx+=r.kg);
-  PC.filter(ok).forEach(r=>{const o=g(r.mat);o.cx+=r.caixas;o.kgp+=r.kg;o.rod+=r.pesoRodado;o.app+=r.apara});
-  return Object.values(m).sort((a,b)=>(b.kg+b.kgp)-(a.kg+a.kgp));
+  PC.filter(ok).forEach(r=>{const o=g(r.mat);o.I.push(...r.itens);o.kgp+=r.kg;o.rod+=r.pesoRodado;o.app+=r.apara});
+  return Object.values(m).map(comUni).sort((a,b)=>(b.kg+b.kgp)-(a.kg+a.kgp));
 }
 function rPainel(F){
   const {de,ate}=periodo();precisa(de,ate);
   const B=filtra(F.B,txtB),A=filtra(F.A,txtA),PC=filtraPC(F);
   const b=B.filter(ok),a=A.filter(ok),p=PC.filter(ok);
-  const kg=sum(b,r=>r.peso),apx=sum(a,r=>r.kg),cx=sum(p,r=>r.caixas),kgp=sum(p,r=>r.kg),app=sum(p,r=>r.apara);
+  const kg=sum(b,r=>r.peso),apx=sum(a,r=>r.kg),cx=uni(p.flatMap(r=>r.itens)),kgp=sum(p,r=>r.kg),app=sum(p,r=>r.apara);
   const op=geral()?$('fl-op').value:S.me.mat;
   $('pn-tit').textContent=(op?nomeDe(op):'Produção da fábrica')+' · '+(de===ate?br(de):br(de)+' a '+br(ate));
   const K=[];
   if(geral()||P(S.me,'ext'))K.push(['Extrusado',nf(kg,1)+' kg',b.length+' bobinas'],['Aparas da extrusão',nf(apx,1)+' kg',pct(apx,kg+apx)+' do total']);
-  if(geral()||P(S.me,'pic'))K.push(['Caixas picotadas',ni(cx),nf(kgp,1)+' kg produzidos'],['Aparas da picotagem',nf(app,1)+' kg',pct(app,kgp+app)+' do total']);
+  if(geral()||P(S.me,'pic'))K.push(['Caixas picotadas',cxu(cx),nf(kgp,1)+' kg produzidos'],['Aparas da picotagem',nf(app,1)+' kg',pct(app,kgp+app)+' do total']);
   $('pn-kpis').innerHTML=K.map(k=>`<div><span>${k[0]}</span><strong>${esc(k[1])}</strong><br><em>${esc(k[2])}</em></div>`).join('');
   const dias=[];for(let d=de;d<=ate&&dias.length<400;d=addD(d,1))dias.push(d);
   const porSem=dias.length>45;const key=d=>porSem?semana(d):d;
@@ -302,29 +302,29 @@ function rPainel(F){
   const mq={};b.forEach(r=>{const o=mq[r.maquina||'Não informada']??={n:0,kg:0,ops:new Set()};o.n++;o.kg+=r.peso;o.ops.add(r.mat)});
   $('pn-maq').innerHTML='<thead><tr><th>Extrusora</th><th class="n">Bobinas</th><th class="n">Kg extrusado</th><th class="n">Peso médio (kg)</th><th class="n">Operadores</th></tr></thead><tbody>'+
     (Object.entries(mq).sort((x,y)=>y[1].kg-x[1].kg).map(([m,o])=>`<tr><td>${esc(m)}</td><td class="n">${ni(o.n)}</td><td class="n">${nf(o.kg)}</td><td class="n">${nf(o.kg/o.n,2)}</td><td class="n">${o.ops.size}</td></tr>`).join('')||'<tr><td colspan="5" class="muted">Nenhuma bobina no período.</td></tr>')+'</tbody>';
-  const cs={};p.forEach(r=>{const o=cs[r.maquina||'Não informada']??={n:0,cx:0,kg:0,ap:0,ops:new Set()};o.n++;o.cx+=r.caixas;o.kg+=r.kg;o.ap+=r.apara;o.ops.add(r.mat)});
+  const cs={};p.forEach(r=>{const o=cs[r.maquina||'Não informada']??={n:0,I:[],kg:0,ap:0,ops:new Set()};o.n++;o.I.push(...r.itens);o.kg+=r.kg;o.ap+=r.apara;o.ops.add(r.mat)});
   $('pn-cs').innerHTML='<thead><tr><th>Máquina</th><th class="n">Lançamentos</th><th class="n">Caixas</th><th class="n">Kg produzido</th><th class="n">Aparas (kg)</th><th class="n">% aparas</th><th class="n">Operadores</th></tr></thead><tbody>'+
-    (Object.entries(cs).sort((x,y)=>y[1].kg-x[1].kg).map(([m,o])=>`<tr><td>${esc(m)}</td><td class="n">${ni(o.n)}</td><td class="n">${ni(o.cx)}</td><td class="n">${nf(o.kg)}</td><td class="n">${nf(o.ap)}</td><td class="n">${pct(o.ap,o.kg+o.ap)}</td><td class="n">${o.ops.size}</td></tr>`).join('')||'<tr><td colspan="7" class="muted">Nenhuma produção de picotagem no período.</td></tr>')+'</tbody>';
+    (Object.entries(cs).map(([m,o])=>[m,comUni(o)]).sort((x,y)=>y[1].kg-x[1].kg).map(([m,o])=>`<tr><td>${esc(m)}</td><td class="n">${ni(o.n)}</td><td class="n">${cxu(o)}</td><td class="n">${nf(o.kg)}</td><td class="n">${nf(o.ap)}</td><td class="n">${pct(o.ap,o.kg+o.ap)}</td><td class="n">${o.ops.size}</td></tr>`).join('')||'<tr><td colspan="7" class="muted">Nenhuma produção de picotagem no período.</td></tr>')+'</tbody>';
   rAgora();
   const PB=porBoca(p);
   $('pn-boca').innerHTML='<thead><tr><th>Boca (cm)</th><th class="n">Caixas</th><th class="n">Kg produzido</th><th class="n">Bobinas que terminaram</th><th class="n">Kg consumido das bobinas</th><th class="n">Rendimento</th></tr></thead><tbody>'+
-    (PB.map(o=>`<tr><td>${o.boca==null?'<span class="muted">sem boca (lançamento antigo)</span>':nf(o.boca)}</td><td class="n">${ni(o.cx)}</td><td class="n">${nf(o.kg)}</td><td class="n">${ni(o.nb)}</td><td class="n">${nf(o.kb)}</td><td class="n">${pct(o.kg,o.kb)}</td></tr>`).join('')||'<tr><td colspan="6" class="muted">Nenhuma produção de picotagem fechada no período.</td></tr>')+'</tbody>';
+    (PB.map(o=>`<tr><td>${o.boca==null?'<span class="muted">sem boca (lançamento antigo)</span>':nf(o.boca)}</td><td class="n">${cxu(o)}</td><td class="n">${nf(o.kg)}</td><td class="n">${ni(o.nb)}</td><td class="n">${nf(o.kb)}</td><td class="n">${pct(o.kg,o.kb)}</td></tr>`).join('')||'<tr><td colspan="6" class="muted">Nenhuma produção de picotagem fechada no período.</td></tr>')+'</tbody>';
   const R=resumoOps(B,A,PC);
   $('pn-op').innerHTML=`<thead><tr><th>Operador</th><th class="n">Bobinas</th><th class="n">Kg extrusado</th><th class="n">Aparas ext. (kg)</th><th class="n">Caixas</th><th class="n">Kg picotado</th><th class="n">Aparas pic. (kg)</th><th class="n">% aparas</th></tr></thead><tbody>`+
-    (R.map(o=>`<tr><td>${esc(o.nome)} <span class="muted small">${esc(o.mat)}</span></td><td class="n">${ni(o.bob)}</td><td class="n">${nf(o.kg)}</td><td class="n">${nf(o.apx)}</td><td class="n">${ni(o.cx)}</td><td class="n">${nf(o.kgp)}</td><td class="n">${nf(o.app)}</td><td class="n">${pct(o.apx+o.app,o.kg+o.kgp+o.apx+o.app)}</td></tr>`).join('')||'<tr><td colspan="8" class="muted">Nenhum lançamento no período.</td></tr>')+'</tbody>';
-  const dt={};const gk=r=>dt[r.data+'|'+r.turno+'|'+r.mat]??={data:r.data,turno:r.turno,mat:r.mat,bob:0,kg:0,apx:0,cx:0,kgp:0,app:0};
-  b.forEach(r=>{const o=gk(r);o.bob++;o.kg+=r.peso});a.forEach(r=>gk(r).apx+=r.kg);p.forEach(r=>{const o=gk(r);o.cx+=r.caixas;o.kgp+=r.kg;o.app+=r.apara});
-  const L=Object.values(dt).sort((x,y)=>(y.data+y.turno).localeCompare(x.data+x.turno));
+    (R.map(o=>`<tr><td>${esc(o.nome)} <span class="muted small">${esc(o.mat)}</span></td><td class="n">${ni(o.bob)}</td><td class="n">${nf(o.kg)}</td><td class="n">${nf(o.apx)}</td><td class="n">${cxu(o)}</td><td class="n">${nf(o.kgp)}</td><td class="n">${nf(o.app)}</td><td class="n">${pct(o.apx+o.app,o.kg+o.kgp+o.apx+o.app)}</td></tr>`).join('')||'<tr><td colspan="8" class="muted">Nenhum lançamento no período.</td></tr>')+'</tbody>';
+  const dt={};const gk=r=>dt[r.data+'|'+r.turno+'|'+r.mat]??={data:r.data,turno:r.turno,mat:r.mat,bob:0,kg:0,apx:0,I:[],kgp:0,app:0};
+  b.forEach(r=>{const o=gk(r);o.bob++;o.kg+=r.peso});a.forEach(r=>gk(r).apx+=r.kg);p.forEach(r=>{const o=gk(r);o.I.push(...r.itens);o.kgp+=r.kg;o.app+=r.apara});
+  const L=Object.values(dt).map(comUni).sort((x,y)=>(y.data+y.turno).localeCompare(x.data+x.turno));
   $('pn-dt').innerHTML=`<thead><tr><th>Data</th><th>Turno</th><th>Operador</th><th class="n">Bobinas</th><th class="n">Kg extr.</th><th class="n">Aparas ext.</th><th class="n">Caixas</th><th class="n">Kg pic.</th><th class="n">Aparas pic.</th></tr></thead><tbody>`+
-    (L.slice(0,300).map(o=>`<tr><td>${br(o.data)}</td><td>${TUR[o.turno]||''}</td><td>${esc(nomeDe(o.mat))}</td><td class="n">${ni(o.bob)}</td><td class="n">${nf(o.kg)}</td><td class="n">${nf(o.apx)}</td><td class="n">${ni(o.cx)}</td><td class="n">${nf(o.kgp)}</td><td class="n">${nf(o.app)}</td></tr>`).join('')||'<tr><td colspan="9" class="muted">Nenhum lançamento no período.</td></tr>')+'</tbody>';
+    (L.slice(0,300).map(o=>`<tr><td>${br(o.data)}</td><td>${TUR[o.turno]||''}</td><td>${esc(nomeDe(o.mat))}</td><td class="n">${ni(o.bob)}</td><td class="n">${nf(o.kg)}</td><td class="n">${nf(o.apx)}</td><td class="n">${cxu(o)}</td><td class="n">${nf(o.kgp)}</td><td class="n">${nf(o.app)}</td></tr>`).join('')||'<tr><td colspan="9" class="muted">Nenhum lançamento no período.</td></tr>')+'</tbody>';
   $('pn-nota').textContent=(L.length>300?'Mostrando 300 de '+L.length+' linhas; a lista completa sai nos relatórios. ':'')+'Atualiza sozinho: últimos 7 dias a cada minuto, dias mais antigos a cada 5 minutos.'+notaBusca();
 }
 /* kg por boca: o que saiu em caixas × o que foi consumido das bobinas mães (nos lançamentos antigos, só as que terminaram) */
 function porBoca(p){
-  const m={};const g=b=>m[b??'x']??={boca:b,cx:0,kg:0,nb:0,kb:0};
-  p.forEach(r=>{r.itens.forEach(i=>{const o=g(i.boca!=null&&i.boca!==''?+i.boca:null);o.cx+=+i.caixas||0;o.kg+=+i.kg||0});
+  const m={};const g=b=>m[b??'x']??={boca:b,I:[],kg:0,nb:0,kb:0};
+  p.forEach(r=>{r.itens.forEach(i=>{const o=g(i.boca!=null&&i.boca!==''?+i.boca:null);o.I.push(i);o.kg+=+i.kg||0});
     r.bobinas.forEach(b=>{const o=g(+b.boca);if(b.situacao==='terminou')o.nb++;o.kb+=fechou(b)?+b.consumido:b.situacao==='terminou'?+b.peso||0:0})});
-  return Object.values(m).sort((a,b)=>(a.boca??1e9)-(b.boca??1e9));
+  return Object.values(m).map(comUni).sort((a,b)=>(a.boca??1e9)-(b.boca??1e9));
 }
 /* ---------- aproveitamento da bobina mãe ----------
    terminou: kg produzido ÷ peso que o operador recebeu
@@ -334,10 +334,16 @@ const fechou=b=>b?.consumido!=null;
 const saldoB=b=>+(b.saldo??b.peso);
 const usosBob=L=>L.filter(ok).flatMap(p=>p.bobinas.filter(fechou).map(b=>({p,b,kg:+b.kg,ap:+b.apara,cons:+b.consumido,dif:b.situacao==='terminou'?+b.consumido-b.kg-b.apara:0})));
 function aprOps(U){
-  const m={};U.forEach(({p,b,kg,ap,cons,dif})=>{const o=m[p.mat]??={nome:p.nome||nomeDe(p.mat),mat:p.mat,n:0,te:0,cx:0,cons:0,kg:0,ap:0,dif:0};o.n++;if(b.situacao==='terminou')o.te++;o.cx+=+b.caixas;o.cons+=cons;o.kg+=kg;o.ap+=ap;o.dif+=dif});
-  return Object.values(m).sort((a,b)=>(b.cons?b.kg/b.cons:0)-(a.cons?a.kg/a.cons:0));
+  const m={};U.forEach(({p,b,kg,ap,cons,dif})=>{const o=m[p.mat]??={nome:p.nome||nomeDe(p.mat),mat:p.mat,n:0,te:0,I:[],cons:0,kg:0,ap:0,dif:0};o.n++;if(b.situacao==='terminou')o.te++;o.I.push(...b.itens);o.cons+=cons;o.kg+=kg;o.ap+=ap;o.dif+=dif});
+  return Object.values(m).map(comUni).sort((a,b)=>(b.cons?b.kg/b.cons:0)-(a.cons?a.kg/a.cons:0));
 }
-const juntaMed=I=>{const m={};I.forEach(i=>{const o=m[i.medida+'|'+(i.peso_un||'')]??={...i,caixas:0,kg:0};o.caixas+=+i.caixas||0;o.kg+=+i.kg||0});return Object.values(m)};
+/* caixas e unidades soltas: soltas da MESMA medida que somam uma caixa contam como caixa (4 de um turno + 2 do outro = 1 caixa) */
+const uni=I=>{const m={};I.forEach(i=>{const u=+i.un_cx||UCX(),o=m[i.medida+'|'+u]??={u,n:0};o.n+=(+i.caixas||0)*u+(+i.soltas||0)});
+  return Object.values(m).reduce((t,o)=>({cx:t.cx+Math.floor(o.n/o.u),un:t.un+o.n%o.u}),{cx:0,un:0})};
+const comUni=o=>Object.assign(o,uni(o.I));
+const cxu=o=>ni(o.cx)+(o.un?' + '+ni(o.un)+' un':'');                                             /* em coluna que já se chama Caixas */
+const cxTxt=o=>[o.cx||!o.un?ni(o.cx)+' cx':'',o.un?ni(o.un)+' un':''].filter(Boolean).join(' + ');  /* em texto corrido */
+const juntaMed=I=>{const m={};I.forEach(i=>{const o=m[i.medida+'|'+(i.peso_un||'')]??={...i,I:[],kg:0};o.I.push(i);o.kg+=+i.kg||0});return Object.values(m).map(comUni)};
 /* o que está em cada máquina de corte e solda agora */
 function rAgora(){
   const w=$('pn-agora-w');w.hidden=!geral();if(!geral())return;
@@ -362,9 +368,9 @@ function rPicLista(F){
   const d=ab?ab.data:($('pc-data').value||dataTurno()),t=ab?ab.turno:$('pc-turno').value;precisa(d,d);
   const l=F.PC.filter(r=>r.mat===S.me.mat&&r.data===d&&r.turno===t),v=l.filter(ok);
   $('pc-meu-sub').textContent=br(d)+' · '+TUR[t]+' turno';
-  $('pc-meu').innerHTML=`<span>Caixas <b>${ni(sum(v,r=>r.caixas))}</b></span><span>Produzido <b>${nf(sum(v,r=>r.kg))} kg</b></span><span>Aparas <b>${nf(sum(v,r=>r.apara))} kg</b></span>`;
+  $('pc-meu').innerHTML=`<span>Caixas <b>${cxu(uni(v.flatMap(r=>r.itens)))}</b></span><span>Produzido <b>${nf(sum(v,r=>r.kg))} kg</b></span><span>Aparas <b>${nf(sum(v,r=>r.apara))} kg</b></span>`;
   $('pc-lista').innerHTML='<thead><tr><th>Máquina</th><th>Medidas</th><th class="n">Caixas</th><th class="n">Kg</th><th>Bobinas</th></tr></thead><tbody>'+
-    (l.map(r=>`<tr class="${r.cancelado?'cx':''}"><td>${esc(r.maquina||'–')}${r.status==='aberta'?' <span class="tag a">em aberto</span>':''}</td><td>${esc(juntaMed(r.itens).map(i=>i.medida+' ('+ni(i.caixas)+' cx)').join(', '))}</td><td class="n">${ni(r.caixas)}</td><td class="n">${nf(r.kg)}</td><td class="small">${r.bobinas.map(b=>esc(b.codigo)+(fechou(b)?' '+pct(+b.kg,+b.consumido):'')+(b.situacao==='ficou'?' <span class="tag a">ficou</span>':'')).join(', ')}</td></tr>`).join('')||'<tr><td colspan="5" class="muted">Nenhuma produção neste turno ainda.</td></tr>')+'</tbody>';
+    (l.map(r=>`<tr class="${r.cancelado?'cx':''}"><td>${esc(r.maquina||'–')}${r.status==='aberta'?' <span class="tag a">em aberto</span>':''}</td><td>${esc(juntaMed(r.itens).map(i=>i.medida+' ('+cxTxt(i)+')').join(', '))}</td><td class="n">${cxu(uni(r.itens))}</td><td class="n">${nf(r.kg)}</td><td class="small">${r.bobinas.map(b=>esc(b.codigo)+(fechou(b)?' '+pct(+b.kg,+b.consumido):'')+(b.situacao==='ficou'?' <span class="tag a">ficou</span>':'')).join(', ')}</td></tr>`).join('')||'<tr><td colspan="5" class="muted">Nenhuma produção neste turno ainda.</td></tr>')+'</tbody>';
   rPicForm();
 }
 
@@ -478,15 +484,33 @@ const dataHora=ts=>ts?new Date(ts).toLocaleString('pt-BR',{day:'2-digit',month:'
 const minha=()=>S.AB.find(p=>p.mat===S.me?.mat);
 const abertaNa=m=>S.AB.find(p=>p.maquina===m);
 const naMaq=m=>S.NM.filter(b=>b.pic_status==='na_maquina'&&b.pic_maquina===m);
-const novoIt=()=>({comprimento:'',caixas:'',peso_un:''});
-const cheio=it=>it.comprimento||it.caixas||it.peso_un;
-function calcIt(it){const cx=Math.round(nfx(it.caixas)),pu=nfx(it.peso_un),ok=nfx(it.comprimento)>0&&cx>0&&pu>0,pcx=UCX()*pu/1000;return {ok,cx:ok?cx:0,pcx:ok?pcx:0,kg:ok?cx*pcx:0}}
+const novoIt=()=>({comprimento:'',caixas:'',soltas:'',peso_un:''});
+const cheio=it=>it.comprimento||it.caixas||it.soltas||it.peso_un;
+/* total de unidades = caixas × 6 + soltas (0 a 5: com 6 já é uma caixa) */
+function calcIt(it){
+  const n=v=>String(v??'').trim()===''?0:nfx(v),cx=Math.round(n(it.caixas)),so=n(it.soltas),pu=nfx(it.peso_un),u=UCX();
+  const erro=so>=u?`Unidades soltas vai de 0 a ${u-1}: ${u} unidades já fecham uma caixa.`:so<0||so%1?'Unidades soltas precisa ser um número inteiro, de 0 a '+(u-1)+'.':'';
+  const ok=!erro&&nfx(it.comprimento)>0&&cx>=0&&cx+so>0&&pu>0,un=cx*u+so;
+  return {ok,erro,cx:ok?cx:0,so:ok?so:0,un:ok?un:0,pcx:ok?u*pu/1000:0,kg:ok?un*pu/1000:0}}
 /* rascunho da bobina que está sendo preenchida, guardado no computador (não perde se a página recarregar) */
 const RK=(id,cod)=>'pic-rascunho-'+id+'-'+cod;
 function lerRasc(id,cod){try{return JSON.parse(localStorage.getItem(RK(id,cod)))}catch{return null}}
 function guardaRasc(){const p=minha();if(!p||!S.fb||fechou(p.bobinas.find(b=>b.codigo===S.fb)))return;try{localStorage.setItem(RK(p.id,S.fb),JSON.stringify({pi:S.pi,sit:S.sit,ap:$('pc-ap').value}))}catch{}}
 function apagaRasc(id,cod){try{for(const k of Object.keys(localStorage))if(k.startsWith(cod?RK(id,cod):'pic-rascunho-'+id))localStorage.removeItem(k)}catch{}}
 
+/* unidades soltas que o último turno encerrado lançou nesta máquina: quem completar a caixa lança só as suas */
+async function buscaSoltas(m){
+  if(!m||(S.sol?.m===m&&Date.now()-S.sol.em<60000))return;
+  S.sol={m,em:Date.now(),t:S.sol?.m===m?S.sol.t:''};
+  try{
+    const L=await q(sb.from('picotagem').select('mat,fechado_em,itens').eq('maquina',m).eq('status','fechada').eq('cancelado',false).gte('data',addD(hoje(),-7)).order('fechado_em'));
+    if(S.sol?.m!==m)return;
+    const r=L.filter(x=>x.fechado_em).pop(),M={};(r?.itens||[]).forEach(i=>(M[i.medida]??=[]).push(i));
+    const s=Object.entries(M).map(([k,I])=>[k,uni(I).un]).filter(x=>x[1]);
+    const t=s.length?`<b>Unidades soltas do turno anterior nesta máquina:</b> ${s.map(([k,n])=>ni(n)+' de '+esc(k)).join(', ')} <span class="small">(${esc(nomeDe(r.mat))}, ${dataHora(r.fechado_em)})</span>. Elas já foram lançadas: se você completar essa caixa, lance em Unidades soltas só as que saíram da sua bobina.`:'';
+    if(t!==S.sol.t){S.sol.t=t;rPicForm()}
+  }catch{}
+}
 async function carregarAbertas(){
   const [a,n]=await Promise.all([
     q(sb.from('picotagem').select('*').eq('status','aberta').eq('cancelado',false)),
@@ -538,7 +562,7 @@ async function descartar(id){
 }
 function bobChips(L,fe){
   const h=L.map(b=>{const f=fechou(b),sd=saldoB(b),c=esc(b.codigo);return `<div class="chip ${fe&&S.fb===b.codigo?'sel':''}"><div><b>${c}</b> <small>· boca ${nf(b.boca)} cm · ${sd<+b.peso?'<b>restam '+nf(sd,2)+' kg</b> de '+nf(b.peso,2)+' kg':nf(b.peso,2)+' kg'} · ${nf(b.espessura)} µ · ${esc(b.extrusora||'')} · extrusor ${esc(b.extrusor||nomeDe(b.mat))}</small>${b.herdada?` <span class="tag a">veio do turno anterior${b.deixada_por?' · '+esc(nomeDe(b.deixada_por)):''}</span>`:''}
-    ${f?`<br><span class="tag">${b.situacao==='ficou'?'Ficou na máquina com '+nf(+b.saldo_fim,2)+' kg':'Terminou'}</span> <small>${ni(b.caixas)} cx · ${nf(+b.kg,2)} kg · apara ${nf(+b.apara,2)} kg · aproveitamento <b>${pct(+b.kg,+b.consumido)}</b></small>`:''}</div>
+    ${f?`<br><span class="tag">${b.situacao==='ficou'?'Ficou na máquina com '+nf(+b.saldo_fim,2)+' kg':'Terminou'}</span> <small>${cxTxt(uni(b.itens))} · ${nf(+b.kg,2)} kg · apara ${nf(+b.apara,2)} kg · aproveitamento <b>${pct(+b.kg,+b.consumido)}</b></small>`:''}</div>
     <div class="bts">${!fe?'':f?`<button type="button" class="lnk" data-fb="${c}">Corrigir</button>`:S.fb===b.codigo?'':`<button type="button" class="pri" data-fb="${c}">Fechar bobina</button>`}${f?'':`<button type="button" class="lnk danger" data-rmb="${c}" aria-label="Tirar a bobina ${c}">Remover</button>`}</div></div>`}).join('')||'<p class="muted small" style="margin:0">Nenhuma bobina lida ainda.</p>';
   if($('pc-bobs').innerHTML!==h)$('pc-bobs').innerHTML=h;
 }
@@ -546,7 +570,7 @@ function bobChips(L,fe){
 function abreBob(cod){
   const ab=minha(),b=ab?.bobinas.find(x=>x.codigo===cod);if(!b)return;
   /* correção parte sempre do que está salvo; rascunho só vale para bobina ainda não fechada */
-  const r=(fechou(b)?{pi:b.itens.map(i=>({comprimento:String(i.comprimento),caixas:String(i.caixas),peso_un:String(i.peso_un)})),sit:b.situacao,ap:String(+b.apara)}:lerRasc(ab.id,cod));
+  const r=(fechou(b)?{pi:b.itens.map(i=>({comprimento:String(i.comprimento),caixas:String(i.caixas),soltas:i.soltas?String(i.soltas):'',peso_un:String(i.peso_un)})),sit:b.situacao,ap:String(+b.apara)}:lerRasc(ab.id,cod));
   S.fb=cod;S.pi=r?.pi?.length?r.pi:[novoIt()];S.sit=r?.sit||'';$('pc-ap').value=r?.ap||'';$('pc-itens').dataset.sig='';$('pc-err').textContent='';
   document.querySelectorAll('[name=pc-sit]').forEach(e=>e.checked=e.value===S.sit);
   rPicForm();$('pc-fb').scrollIntoView({block:'start',behavior:'smooth'});
@@ -557,10 +581,11 @@ function rItens(){
     el.innerHTML=S.pi.map((it,i)=>`<div class="it">
     <div><label for="pi-c-${i}">Comprimento (cm)</label><input id="pi-c-${i}" data-i="${i}" data-f="comprimento" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.comprimento)}"></div>
     <div><label for="pi-x-${i}">Caixas</label><input id="pi-x-${i}" data-i="${i}" data-f="caixas" type="number" inputmode="numeric" min="0" step="1" value="${esc(it.caixas)}"></div>
+    <div><label for="pi-s-${i}">Unidades soltas</label><input id="pi-s-${i}" data-i="${i}" data-f="soltas" type="number" inputmode="numeric" step="any" placeholder="0" value="${esc(it.soltas??'')}"></div>
     <div><label for="pi-p-${i}">Peso da unidade (g)</label><input id="pi-p-${i}" data-i="${i}" data-f="peso_un" type="number" inputmode="decimal" min="0" step="any" value="${esc(it.peso_un)}"></div>
     <button type="button" class="lnk danger" data-rmi="${i}" ${S.pi.length<2?'disabled':''} aria-label="Remover medida">Remover</button>
     <p class="calc" id="pi-calc-${i}"></p></div>`).join('')}
-  S.pi.forEach((it,i)=>{const c=calcIt(it),o=$('pi-calc-'+i);if(o)o.innerHTML=c.ok?`Caixa: ${UCX()} un × ${nf(nfx(it.peso_un),1)} g = <b>${nf(c.pcx,3)} kg</b> · Total: ${ni(c.cx)} caixas × ${nf(c.pcx,3)} kg = <b>${nf(c.kg,2)} kg</b>`:'Preencha comprimento, caixas e peso da unidade.'});
+  S.pi.forEach((it,i)=>{const c=calcIt(it),o=$('pi-calc-'+i);if(o)o.innerHTML=c.ok?`Caixa: ${UCX()} un × ${nf(nfx(it.peso_un),1)} g = <b>${nf(c.pcx,3)} kg</b> · Total: ${cxTxt({cx:c.cx,un:c.so})} = ${ni(c.un)} unidades = <b>${nf(c.kg,2)} kg</b>`:c.erro?`<span class="warn">${c.erro}</span>`:'Preencha comprimento, caixas (ou unidades soltas) e peso da unidade.'});
 }
 /* confronto: peso recebido × o que foi informado */
 function contaBob(b){
@@ -577,11 +602,11 @@ function totBob(){
 }
 function totPic(ab){
   const F=ab.bobinas.filter(fechou),kg=sum(F,b=>b.kg),ap=sum(F,b=>b.apara);
-  $('pc-tot').innerHTML=`<span>Bobinas fechadas <b>${F.length} de ${ab.bobinas.length}</b></span><span>Caixas <b>${ni(sum(F,b=>b.caixas))}</b></span><span>Produzido <b>${nf(kg,2)} kg</b></span><span>Aparas <b>${nf(ap,2)} kg</b></span><span>Aproveitamento <b>${pct(kg,sum(F,b=>b.consumido))}</b></span>`;
+  $('pc-tot').innerHTML=`<span>Bobinas fechadas <b>${F.length} de ${ab.bobinas.length}</b></span><span>Caixas <b>${cxu(uni(F.flatMap(b=>b.itens)))}</b></span><span>Produzido <b>${nf(kg,2)} kg</b></span><span>Aparas <b>${nf(ap,2)} kg</b></span><span>Aproveitamento <b>${pct(kg,sum(F,b=>b.consumido))}</b></span>`;
 }
 function rPicForm(){
   if(!S.me)return;
-  const ab=minha(),fe=!!ab;
+  const ab=minha(),fe=!!ab;buscaSoltas(ab?ab.maquina:$('pc-maq').value);const sol=S.sol?.m===(ab?ab.maquina:$('pc-maq').value)?S.sol.t:'';
   if(S.fb&&!ab?.bobinas.some(b=>b.codigo===S.fb))S.fb=null;
   const fb=S.fb;
   $('pc-tit').textContent=fe?'Produção em aberto':'Abrir produção';
@@ -595,18 +620,19 @@ function rPicForm(){
   $('pc-codtxt').textContent=fe?'(leia aqui a próxima bobina que entrar na máquina)':'(leia o código de barras da etiqueta ou digite)';
   if(fe){
     if(S.piId!==ab.id){S.piId=ab.id;$('pc-obs').value=''}
-    $('pc-cab').innerHTML=`<b>${esc(ab.maquina)}</b> · ${br(ab.data)}, ${TUR[ab.turno]} turno${ab.abertoEm?' · aberta às '+hora(ab.abertoEm):''}`;
+    $('pc-cab').innerHTML=`<b>${esc(ab.maquina)}</b> · ${br(ab.data)}, ${TUR[ab.turno]} turno${ab.abertoEm?' · aberta às '+hora(ab.abertoEm):''}${sol?'<br>'+sol:''}`;
     bobChips(ab.bobinas,true);totPic(ab);
     if(fb){const b=ab.bobinas.find(x=>x.codigo===fb);
       $('pc-fbt').textContent='Fechar a bobina '+fb;
       $('pc-fbs').textContent=`Boca ${nf(b.boca)} cm · ${saldoB(b)<+b.peso?'recebida com '+nf(saldoB(b),2)+' kg (o peso original era '+nf(b.peso,2)+' kg)':nf(b.peso,2)+' kg'}`;
-      $('pc-ucx').textContent='(cada caixa tem '+UCX()+' unidades)';rItens();totBob()}
+      $('pc-ucx').textContent='(cada caixa tem '+UCX()+' unidades; o que não fechou caixa vai em Unidades soltas)';rItens();totBob()}
   }else{
     S.piId=null;
     const m=$('pc-maq').value,hd=m?naMaq(m):[],oc=m?abertaNa(m):null;
-    $('pc-maqinfo').hidden=!(hd.length||oc);
+    $('pc-maqinfo').hidden=!(hd.length||oc||sol);
     $('pc-maqinfo').innerHTML=oc?`<p class="err" style="margin:0">A ${esc(m)} já tem produção em aberto de ${esc(nomeDe(oc.mat))}. Ela precisa encerrar o turno antes de você abrir.</p>`
       :hd.length?`<div class="aberta"><b>Ficou bobina nesta máquina</b> — ela entra sozinha na sua produção:<br>${hd.map(b=>`<span class="small">${esc(b.codigo)} · boca ${nf(b.boca)} cm · <b>restam ${nf(saldoB(b),2)} kg</b> de ${nf(b.peso,2)} kg · deixada por ${esc(nomeDe(b.pic_mat))}${b.pic_em?' em '+dataHora(b.pic_em):''}</span>`).join('<br>')}</div>`:'';
+    if(sol&&!oc)$('pc-maqinfo').innerHTML+=`<div class="aberta">${sol}</div>`;
     bobChips(S.pb,false);
   }
 }
@@ -628,7 +654,7 @@ async function salvarPic(e){
 async function salvarBobPic(ab){
   const err=$('pc-err'),btn=$('pc-btn'),cod=S.fb,b=ab.bobinas.find(x=>x.codigo===cod),L=S.pi.filter(cheio);
   if(!S.sit){err.textContent='Marque se a bobina terminou ou ficou na máquina.';return}
-  if(L.some(it=>!calcIt(it).ok)){err.textContent='Cada medida precisa de comprimento, caixas e peso da unidade.';return}
+  const ruim=L.map(calcIt).find(c=>!c.ok);if(ruim){err.textContent=ruim.erro||'Cada medida precisa de comprimento, caixas (ou unidades soltas) e peso da unidade.';return}
   if($('pc-ap').value.trim()===''){err.textContent='Informe a apara desta bobina. Se não teve, digite 0.';$('pc-ap').focus();return}
   const c=contaBob(b),sit=S.sit;
   if(c.ap<0){err.textContent='Aparas não podem ser negativas.';return}
@@ -638,7 +664,7 @@ async function salvarBobPic(ab){
   btn.disabled=true;
   try{
     const p=await aposPic(await q(sb.rpc('fechar_bobina',{p_id:ab.id,p_codigo:cod,p_apara:c.ap,p_situacao:sit,
-      p_itens:L.map(it=>({comprimento:nfx(it.comprimento),caixas:Math.round(nfx(it.caixas)),peso_un:nfx(it.peso_un),un_cx:UCX()}))})));
+      p_itens:L.map(it=>({comprimento:nfx(it.comprimento),caixas:calcIt(it).cx,soltas:calcIt(it).so,peso_un:nfx(it.peso_un),un_cx:UCX()}))})));
     apagaRasc(ab.id,cod);S.fb=null;rPicForm();toast('Bobina '+cod+' fechada. Aproveitamento: '+pct(c.kg,c.cons));
     btn.disabled=false;
     if(sit==='ficou'&&p.bobinas.every(fechou))await encerrar(p);
@@ -648,12 +674,12 @@ async function encerrar(ab){
   const err=$('pc-err'),btn=$('pc-btn'),falta=ab.bobinas.find(b=>!fechou(b));
   if(!ab.bobinas.length){err.textContent='Leia pelo menos uma bobina mãe, ou descarte esta abertura.';return}
   if(falta){err.textContent='Falta fechar a bobina '+falta.codigo+'. Se ela não foi usada, clique em Remover.';return}
-  const kg=sum(ab.bobinas,b=>b.kg),ap=sum(ab.bobinas,b=>b.apara),cx=sum(ab.bobinas,b=>b.caixas),fic=ab.bobinas.filter(b=>b.situacao==='ficou').length;
-  if(await ask('Encerrar o turno?',`${ni(cx)} caixas · ${nf(kg,2)} kg · ${nf(ap,2)} kg de aparas.${fic?' '+fic+' bobina(s) ficam na máquina para o próximo operador.':''} Depois de encerrar, só o master corrige.`)===null)return;
+  const kg=sum(ab.bobinas,b=>b.kg),ap=sum(ab.bobinas,b=>b.apara),cx=cxTxt(uni(ab.bobinas.flatMap(b=>b.itens))).replace(' cx',' caixas').replace(' un',' unidades soltas'),fic=ab.bobinas.filter(b=>b.situacao==='ficou').length;
+  if(await ask('Encerrar o turno?',`${cx} · ${nf(kg,2)} kg · ${nf(ap,2)} kg de aparas.${fic?' '+fic+' bobina(s) ficam na máquina para o próximo operador.':''} Depois de encerrar, só o master corrige.`)===null)return;
   btn.disabled=true;
   try{
     await aposPic(await q(sb.rpc('encerrar_producao',{p_id:ab.id,p_obs:$('pc-obs').value.trim()})));
-    apagaRasc(ab.id);S.piId=S.fb=null;$('pc-obs').value='';rPicForm();toast('Turno encerrado: '+ni(cx)+' caixas, '+nf(kg,2)+' kg');
+    apagaRasc(ab.id);S.piId=S.fb=null;$('pc-obs').value='';rPicForm();toast('Turno encerrado: '+cx+', '+nf(kg,2)+' kg');
   }catch(x){err.textContent=erroTxt(x)}finally{btn.disabled=false}
 }
 
@@ -676,8 +702,8 @@ async function rastrear(e){
     const doUso=u=>u.bobinas.find(y=>y.codigo===b.codigo),val=usos.filter(u=>!u.cancelado&&doUso(u)?.situacao),todos=val.length&&val.every(u=>fechou(doUso(u)));
     const kgB=sum(val,u=>doUso(u).kg),apB=sum(val,u=>doUso(u).apara),fim=st==='finalizada';
     const apTxt=!todos?(val.length?'Sem dados por bobina (lançamento antigo)':'–'):fim?`<b>${pct(kgB,b.peso)}</b> · ${nf(kgB,2)} kg produzidos de ${nf(b.peso,2)} kg · apara ${nf(apB,2)} kg · diferença ${nf(b.peso-kgB-apB,2)} kg`:`Parcial: ${nf(kgB,2)} kg produzidos, apara ${nf(apB,2)} kg`;
-    const detUso=u=>{const x=doUso(u);return fechou(x)?`${esc(juntaMed(x.itens).map(i=>i.medida+': '+ni(i.caixas)+' cx ('+nf(i.kg)+' kg)').join(' · ')||'Sem caixas')} · recebeu ${nf(saldoB(x),2)} kg · produziu ${nf(+x.kg,2)} kg · apara ${nf(+x.apara,2)} kg${x.situacao==='ficou'?' · deixou '+nf(+x.saldo_fim,2)+' kg':''} · <b>aproveitamento ${pct(+x.kg,+x.consumido)}</b>`
-      :u.status==='aberta'?'Caixas e quilos são lançados quando o operador fechar a bobina.':esc(u.itens.map(i=>i.medida+': '+ni(i.caixas)+' cx'+(i.kg?' ('+nf(i.kg)+' kg)':'')).join(' · '))+' · total da produção '+nf(u.kg)+' kg, aparas '+nf(u.apara)+' kg'};
+    const detUso=u=>{const x=doUso(u);return fechou(x)?`${esc(juntaMed(x.itens).map(i=>i.medida+': '+cxTxt(i)+' ('+nf(i.kg)+' kg)').join(' · ')||'Sem caixas')} · recebeu ${nf(saldoB(x),2)} kg · produziu ${nf(+x.kg,2)} kg · apara ${nf(+x.apara,2)} kg${x.situacao==='ficou'?' · deixou '+nf(+x.saldo_fim,2)+' kg':''} · <b>aproveitamento ${pct(+x.kg,+x.consumido)}</b>`
+      :u.status==='aberta'?'Caixas e quilos são lançados quando o operador fechar a bobina.':esc(juntaMed(u.itens).map(i=>i.medida+': '+cxTxt(i)+(i.kg?' ('+nf(i.kg)+' kg)':'')).join(' · '))+' · total da produção '+nf(u.kg)+' kg, aparas '+nf(u.apara)+' kg'};
     const sitUso=u=>{const x=doUso(u)?.situacao;return u.status==='aberta'?' <span class="tag a">produção em aberto</span>':x==='terminou'?' · <b>terminou aqui</b>':x==='ficou'?' · ficou na máquina':''};
     out.innerHTML=`<div class="two"><div class="card">
       <p class="small muted" style="margin:0">Bobina mãe ${b.cancelado?'<span class="tag r">cancelada</span>':''}</p><div class="code">${esc(b.codigo)}</div>
@@ -699,25 +725,25 @@ function relDados(F){
     rows=L.map(r=>({_r:r,_s:'bob',v:[r.codigo,br(r.data),TUR[r.turno],r.nome,r.mat,r.maquina||'',r.peso,r.boca,r.espessura,r.usos.length?'Sim':'Não',r.obs,sitTxt(r)]}))}
   else if(t==='apx'){const L=filtra(F.A,txtA);cols=['Data','Turno','Extrusor','Matrícula','Aparas (kg)','Motivo','Situação'];
     rows=L.map(r=>({_r:r,_s:'apx',v:[br(r.data),TUR[r.turno],r.nome,r.mat,r.kg,r.obs,sitTxt(r)]}))}
-  else if(t==='pic'){const L=filtra(F.PC,txtP);cols=['Data','Turno','Picotador','Matrícula','Corte e solda','Medidas','Caixas','Kg produzido','Peso rodado (kg)','Aparas (kg)','Bobinas mães','Observação','Situação'];
-    rows=L.map(r=>({_r:r,_s:'pic',v:[br(r.data),TUR[r.turno],r.nome,r.mat,r.maquina||'',juntaMed(r.itens).map(i=>i.medida+' ('+i.caixas+' cx'+(i.peso_un?', '+String(i.peso_un).replace('.',',')+' g/un':'')+')').join('; '),r.caixas,r.kg,r.pesoRodado,r.apara,r.bobinas.map(b=>b.codigo+(b.situacao?' ('+(b.situacao==='ficou'?'ficou na máquina':'terminou')+(fechou(b)?', '+pct(+b.kg,+b.consumido):'')+')':'')).join('; ')||r.codigos.join('; '),r.obs,sitTxt(r)]}))}
-  else if(t==='boca'){const PB=porBoca(filtraPC(F).filter(ok));cols=['Boca (cm)','Caixas','Kg produzido','Bobinas que terminaram','Kg consumido das bobinas','Rendimento'];
-    rows=PB.map(o=>({v:[o.boca==null?'sem boca (antigo)':o.boca,o.cx,+o.kg.toFixed(2),o.nb,+o.kb.toFixed(2),pct(o.kg,o.kb)]}))}
-  else if(t==='apr'){const R=aprOps(usosBob(filtraPC(F)));cols=['Operador','Matrícula','Bobinas rodadas','Bobinas que terminaram','Caixas','Kg consumido','Kg produzido','Aparas (kg)','Diferença (kg)','Aproveitamento'];
-    const l=(o,n,m)=>({v:[n,m,o.n,o.te,o.cx,+o.cons.toFixed(2),+o.kg.toFixed(2),+o.ap.toFixed(2),+o.dif.toFixed(2),pct(o.kg,o.cons)]});rows=R.map(o=>l(o,o.nome,o.mat));
-    if(R.length>1){const T={};for(const k of ['n','te','cx','cons','kg','ap','dif'])T[k]=sum(R,o=>o[k]);rows.push({...l(T,'Média geral',''),tot:true})}}
+  else if(t==='pic'){const L=filtra(F.PC,txtP);cols=['Data','Turno','Picotador','Matrícula','Corte e solda','Medidas','Caixas','Unidades soltas','Kg produzido','Peso rodado (kg)','Aparas (kg)','Bobinas mães','Observação','Situação'];
+    rows=L.map(r=>({_r:r,_s:'pic',v:[br(r.data),TUR[r.turno],r.nome,r.mat,r.maquina||'',juntaMed(r.itens).map(i=>i.medida+' ('+cxTxt(i)+(i.peso_un?', '+String(i.peso_un).replace('.',',')+' g/un':'')+')').join('; '),uni(r.itens).cx,uni(r.itens).un,r.kg,r.pesoRodado,r.apara,r.bobinas.map(b=>b.codigo+(b.situacao?' ('+(b.situacao==='ficou'?'ficou na máquina':'terminou')+(fechou(b)?', '+pct(+b.kg,+b.consumido):'')+')':'')).join('; ')||r.codigos.join('; '),r.obs,sitTxt(r)]}))}
+  else if(t==='boca'){const PB=porBoca(filtraPC(F).filter(ok));cols=['Boca (cm)','Caixas','Unidades soltas','Kg produzido','Bobinas que terminaram','Kg consumido das bobinas','Rendimento'];
+    rows=PB.map(o=>({v:[o.boca==null?'sem boca (antigo)':o.boca,o.cx,o.un,+o.kg.toFixed(2),o.nb,+o.kb.toFixed(2),pct(o.kg,o.kb)]}))}
+  else if(t==='apr'){const R=aprOps(usosBob(filtraPC(F)));cols=['Operador','Matrícula','Bobinas rodadas','Bobinas que terminaram','Caixas','Unidades soltas','Kg consumido','Kg produzido','Aparas (kg)','Diferença (kg)','Aproveitamento'];
+    const l=(o,n,m)=>({v:[n,m,o.n,o.te,o.cx,o.un,+o.cons.toFixed(2),+o.kg.toFixed(2),+o.ap.toFixed(2),+o.dif.toFixed(2),pct(o.kg,o.cons)]});rows=R.map(o=>l(o,o.nome,o.mat));
+    if(R.length>1){const T={};for(const k of ['n','te','cons','kg','ap','dif'])T[k]=sum(R,o=>o[k]);Object.assign(T,uni(R.flatMap(o=>o.I)));rows.push({...l(T,'Média geral',''),tot:true})}}
   else if(t==='apb'){const qq=$('fl-q').value.trim().toLowerCase();
     const U=usosBob(filtra(F.PC,txtP)).filter(({p,b})=>!qq||[b.codigo,p.maquina,p.nome,p.obs,...b.itens.map(i=>i.medida)].join(' ').toLowerCase().includes(qq));
-    cols=['Bobina mãe','Data','Turno','Picotador','Corte e solda','Peso original (kg)','Peso recebido (kg)','Medidas','Caixas','Kg produzido','Aparas (kg)','Diferença (kg)','Ficou para o próximo (kg)','Aproveitamento','Situação'];
-    rows=U.map(({p,b,kg,ap,cons,dif})=>({v:[b.codigo,br(p.data),TUR[p.turno],p.nome,p.maquina,+b.peso,saldoB(b),juntaMed(b.itens).map(i=>i.medida+' ('+i.caixas+' cx, '+String(i.peso_un).replace('.',',')+' g/un)').join('; '),+b.caixas,kg,ap,+dif.toFixed(2),b.situacao==='ficou'?+b.saldo_fim:0,pct(kg,cons),b.situacao==='ficou'?'Ficou na máquina':'Terminou']}))}
-  else if(t==='med'){const L=filtraPC(F).filter(ok);const m={};L.forEach(r=>r.itens.forEach(i=>{const o=m[i.medida+'|'+r.mat]??={med:i.medida,nome:r.nome,mat:r.mat,cx:0,kg:0,n:0};o.cx+=+i.caixas||0;o.kg+=+i.kg||0;o.n++}));
-    cols=['Medida','Picotador','Matrícula','Lançamentos','Caixas','Kg'];rows=Object.values(m).sort((a,b)=>a.med.localeCompare(b.med)||b.cx-a.cx).map(o=>({v:[o.med,o.nome,o.mat,o.n,o.cx,+o.kg.toFixed(2)]}))}
-  else{const R=resumoOps(filtra(F.B,txtB),filtra(F.A,txtA),filtraPC(F));cols=['Operador','Matrícula','Bobinas','Kg extrusado','Aparas extrusão (kg)','Caixas','Kg picotado','Peso rodado (kg)','Aparas picotagem (kg)','% aparas'];
-    rows=R.map(o=>({v:[o.nome,o.mat,o.bob,+o.kg.toFixed(2),+o.apx.toFixed(2),o.cx,+o.kgp.toFixed(2),+o.rod.toFixed(2),+o.app.toFixed(2),pct(o.apx+o.app,o.kg+o.kgp+o.apx+o.app)]}))}
+    cols=['Bobina mãe','Data','Turno','Picotador','Corte e solda','Peso original (kg)','Peso recebido (kg)','Medidas','Caixas','Unidades soltas','Kg produzido','Aparas (kg)','Diferença (kg)','Ficou para o próximo (kg)','Aproveitamento','Situação'];
+    rows=U.map(({p,b,kg,ap,cons,dif})=>({v:[b.codigo,br(p.data),TUR[p.turno],p.nome,p.maquina,+b.peso,saldoB(b),juntaMed(b.itens).map(i=>i.medida+' ('+cxTxt(i)+', '+String(i.peso_un).replace('.',',')+' g/un)').join('; '),uni(b.itens).cx,uni(b.itens).un,kg,ap,+dif.toFixed(2),b.situacao==='ficou'?+b.saldo_fim:0,pct(kg,cons),b.situacao==='ficou'?'Ficou na máquina':'Terminou']}))}
+  else if(t==='med'){const L=filtraPC(F).filter(ok);const m={};L.forEach(r=>r.itens.forEach(i=>{const o=m[i.medida+'|'+r.mat]??={med:i.medida,nome:r.nome,mat:r.mat,I:[],kg:0,n:0};o.I.push(i);o.kg+=+i.kg||0;o.n++}));
+    cols=['Medida','Picotador','Matrícula','Lançamentos','Caixas','Unidades soltas','Kg'];rows=Object.values(m).map(comUni).sort((a,b)=>a.med.localeCompare(b.med)||b.cx-a.cx).map(o=>({v:[o.med,o.nome,o.mat,o.n,o.cx,o.un,+o.kg.toFixed(2)]}))}
+  else{const R=resumoOps(filtra(F.B,txtB),filtra(F.A,txtA),filtraPC(F));cols=['Operador','Matrícula','Bobinas','Kg extrusado','Aparas extrusão (kg)','Caixas','Unidades soltas','Kg picotado','Peso rodado (kg)','Aparas picotagem (kg)','% aparas'];
+    rows=R.map(o=>({v:[o.nome,o.mat,o.bob,+o.kg.toFixed(2),+o.apx.toFixed(2),o.cx,o.un,+o.kgp.toFixed(2),+o.rod.toFixed(2),+o.app.toFixed(2),pct(o.apx+o.app,o.kg+o.kgp+o.apx+o.app)]}))}
   return {t,cols,rows,titulo:$('rl-tipo').selectedOptions[0].textContent};
 }
-const NUMC=new Set(['Bobinas rodadas','Kg consumido','Diferença (kg)','Aproveitamento','Peso original (kg)','Peso recebido (kg)','Ficou para o próximo (kg)','Boca (cm)','Bobinas que terminaram','Kg consumido das bobinas','Rendimento','Peso (kg)','Boca (cm)','Espessura (µ)','Aparas (kg)','Caixas','Kg produzido','Peso rodado (kg)','Lançamentos','Kg','Bobinas','Kg extrusado','Aparas extrusão (kg)','Kg picotado','Aparas picotagem (kg)']);
-const INT=new Set(['Bobinas rodadas','Caixas','Lançamentos','Bobinas','Bobinas que terminaram']);
+const NUMC=new Set(['Unidades soltas','Bobinas rodadas','Kg consumido','Diferença (kg)','Aproveitamento','Peso original (kg)','Peso recebido (kg)','Ficou para o próximo (kg)','Boca (cm)','Bobinas que terminaram','Kg consumido das bobinas','Rendimento','Peso (kg)','Boca (cm)','Espessura (µ)','Aparas (kg)','Caixas','Kg produzido','Peso rodado (kg)','Lançamentos','Kg','Bobinas','Kg extrusado','Aparas extrusão (kg)','Kg picotado','Aparas picotagem (kg)']);
+const INT=new Set(['Unidades soltas','Bobinas rodadas','Caixas','Lançamentos','Bobinas','Bobinas que terminaram']);
 /* situação do lançamento, com motivo e autor do cancelamento */
 function sitTxt(r){
   if(r.cancelado)return 'Cancelado: '+(r.motivoCancel||'sem motivo')+' ('+nomeDe(r.canceladoPor)+(r.canceladoEm?', '+dataHora(r.canceladoEm):'')+')';
@@ -749,7 +775,7 @@ async function exportar(tipo){
   try{
     if(tipo==='xlsx'){const X=await libX();const wb=X.utils.book_new();
       const ws=X.utils.aoa_to_sheet([[R.titulo+' · '+br(de)+' a '+br(ate)],[],R.cols,...R.rows.map(r=>r.v)]);ws['!cols']=R.cols.map(c=>({wch:Math.max(10,c.length+2)}));X.utils.book_append_sheet(wb,ws,R.titulo.slice(0,31));
-      if(R.t!=='res'){const F=flat();const RS=resumoOps(filtra(F.B,txtB),filtra(F.A,txtA),filtraPC(F));X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet([['Operador','Matrícula','Bobinas','Kg extrusado','Aparas extrusão (kg)','Caixas','Kg picotado','Peso rodado (kg)','Aparas picotagem (kg)'],...RS.map(o=>[o.nome,o.mat,o.bob,+o.kg.toFixed(2),+o.apx.toFixed(2),o.cx,+o.kgp.toFixed(2),+o.rod.toFixed(2),+o.app.toFixed(2)])]),'Resumo por operador')}
+      if(R.t!=='res'){const F=flat();const RS=resumoOps(filtra(F.B,txtB),filtra(F.A,txtA),filtraPC(F));X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet([['Operador','Matrícula','Bobinas','Kg extrusado','Aparas extrusão (kg)','Caixas','Unidades soltas','Kg picotado','Peso rodado (kg)','Aparas picotagem (kg)'],...RS.map(o=>[o.nome,o.mat,o.bob,+o.kg.toFixed(2),+o.apx.toFixed(2),o.cx,o.un,+o.kgp.toFixed(2),+o.rod.toFixed(2),+o.app.toFixed(2)])]),'Resumo por operador')}
       salvar(nome+'.xlsx',new Blob([X.write(wb,{type:'array',bookType:'xlsx'})]));}
     if(tipo==='pdf'){const {jsPDF}=await libPdf();const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
       pdf.setFont('helvetica','bold');pdf.setFontSize(15);pdf.text(R.titulo,12,14);pdf.setFont('helvetica','normal');pdf.setFontSize(10);
