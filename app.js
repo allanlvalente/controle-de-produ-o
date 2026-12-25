@@ -69,6 +69,8 @@ async function buscarPeriodo(de,ate){
 }
 /* garante que o período [de, ate] está carregado */
 async function garantir(de,ate){
+  /* ano digitado pela metade (0002, 0202...) não pode baixar o histórico inteiro */
+  if(de<'2020-01-01')de='2020-01-01';if(ate>addD(hoje(),1))ate=addD(hoje(),1);if(de>ate)return false;
   if(S.lo&&de>=S.lo&&ate<=S.hi)return false;
   const partes=[];
   if(!S.lo)partes.push([de,ate]);
@@ -77,6 +79,15 @@ async function garantir(de,ate){
   try{for(const [a,b] of partes)await buscarPeriodo(a,b)}catch(e){S.lo=S.hi=null;toast(erroTxt(e),true);return false}
   return true;
 }
+/* os últimos 7 dias se atualizam a cada minuto; o que é mais antigo, ao abrir a tela, trocar o período, exportar e a cada 5 minutos */
+let antigo={k:'',em:0};
+async function refresca(ms=0){
+  const {de,ate}=periodo(),lim=addD(hoje(),-8),fim=ate<lim?ate:lim,k=de+ate;
+  if(!S.me||!S.lo||de>fim||de<S.lo||ate>S.hi||(antigo.k===k&&Date.now()-antigo.em<ms))return false;
+  await buscarPeriodo(de,fim);antigo={k,em:Date.now()};return true;
+}
+const naTela=()=>['painel','relatorios'].includes(S.view);
+const refrescaTela=()=>{if(naTela())refresca(15000).then(m=>{if(m)render()},()=>{})};
 function precisa(de,ate){garantir(de,ate).then(m=>{if(m)render()})}
 async function carregarUsuarios(){
   const d=await q(sb.from('perfis').select('*').order('mat'));
@@ -99,6 +110,7 @@ async function atualizar(){
     if(!eu||!eu.ativo){logout('Seu acesso foi bloqueado pelo usuário master.');return}
     S.me=eu;await carregarMaquinas();await carregarAbertas();
     if(S.lo){const de=S.lo>addD(hoje(),-7)?S.lo:addD(hoje(),-7);if(de<=S.hi)await buscarPeriodo(de,S.hi)}
+    if(naTela())await refresca(290000);
     showApp();
   }catch(e){/* sem conexão: tenta no próximo ciclo */}
 }
@@ -132,7 +144,7 @@ async function login(e){
   }catch(x){err.textContent=erroTxt(x)}finally{btn.disabled=false}
 }
 async function logout(m){
-  S.me=null;clearTimeout(idleT);await encerraSessao();
+  S.me=null;clearTimeout(idleT);if($('dlg').open)$('dlg').close();$('dlg-in').value='';limpaTela();await encerraSessao();
   $('lg-pass').value='';await telaEntrada();if(m)toast(m,true);
 }
 /* encerra só neste computador e funciona também sem internet */
@@ -143,7 +155,11 @@ function limpaTela(){
   window.zeraCalculadora?.();
   S.pb=[];S.fb=null;S.piId=null;S.ult=null;$('ex-ult').hidden=true;$('av-turno').hidden=true;
   for(const id of ['ex-peso','ex-boca','ex-esp','ex-obs','ax-kg','ax-obs','pc-cod','pc-obs','pc-ap'])$(id).value='';
-  for(const id of ['ex-err','ax-err','pc-err','pc-cerr'])$(id).textContent='';
+  for(const id of ['ex-err','ax-err','pc-err','pc-cerr','us-err'])$(id).textContent='';
+  /* máquina, filtros, relatório e rastreio voltam ao padrão: cada um escolhe a sua máquina */
+  for(const id of ['ex-maq','pc-maq','fl-per','fl-op','fl-tu','rl-tipo']){const el=$(id),o=[...el.options];el.value=(o.find(x=>x.defaultSelected)||o[0])?.value??''}
+  for(const id of ['fl-q','fl-de','fl-ate','rs-cod'])$(id).value='';
+  $('rs-res').innerHTML='';$('f-us').reset();
 }
 /* sai sozinho após inatividade: só conta o uso de verdade (clique, tecla, roda do mouse, toque) */
 let idleT,ultUso=0;
@@ -152,6 +168,9 @@ const venceu=()=>!!S.me&&Date.now()-ultUso>=LIM();
 const sairInativo=()=>logout('Você saiu por inatividade.');
 function mexeu(){if(!S.me)return;if(venceu()){sairInativo();return}ultUso=Date.now();clearTimeout(idleT);idleT=setTimeout(sairInativo,LIM())}
 for(const ev of ['pointerdown','keydown','wheel','touchmove'])addEventListener(ev,mexeu,{passive:true,capture:true});
+
+/* roda do mouse em cima de um campo de número mudava o valor digitado: agora só rola a página */
+addEventListener('wheel',()=>{const a=document.activeElement;if(a?.type==='number')a.blur()},{passive:true,capture:true});
 
 /* ---------- telas ---------- */
 function showApp(){
@@ -167,7 +186,7 @@ function showApp(){
   $('fl-op-w').hidden=!geral();
   fillOps();render();
 }
-function go(v){S.view=v;showApp();scrollTo(0,0)}
+function go(v){S.view=v;showApp();scrollTo(0,0);refrescaTela()}
 
 /* ---------- máquinas ---------- */
 const MQ={ext:{lista:()=>S.maqs,sel:'ex-maq',px:'mq',nome:'extrusora',vazio:'Nenhuma extrusora cadastrada. Cadastre ao menos uma para liberar os lançamentos de bobina.'},
@@ -216,6 +235,23 @@ function filtra(list,txt){
   const {de,ate}=periodo(),op=geral()?$('fl-op').value:S.me.mat,tu=$('fl-tu').value,qq=$('fl-q').value.trim().toLowerCase();
   return list.filter(r=>r.data>=de&&r.data<=ate&&(!op||r.mat===op)&&(!tu||r.turno===tu)&&(!qq||txt(r).toLowerCase().includes(qq)));
 }
+/* busca por medida ou código: soma só a parte da produção que corresponde.
+   Numa bobina com várias medidas, a apara e o consumo entram na proporção dos quilos. */
+const busca=()=>$('fl-q').value.trim().toLowerCase();
+function recorta(r){
+  const qq=busca();if(!qq||[r.maquina,r.obs,r.nome].join(' ').toLowerCase().includes(qq))return r;
+  const casa=i=>String(i.medida||'').toLowerCase().includes(qq),temCod=c=>c.toLowerCase().includes(qq);
+  if(r.bobinas.length&&r.bobinas.every(b=>b.itens&&b.consumido!=null)){
+    const bobinas=r.bobinas.map(b=>{if(temCod(b.codigo))return b;const I=b.itens.filter(casa);if(!I.length)return null;
+      const kg=sum(I,i=>i.kg),f=+b.kg>0?kg/b.kg:0;return {...b,itens:I,kg,caixas:sum(I,i=>i.caixas),apara:b.apara*f,consumido:b.consumido*f}}).filter(Boolean);
+    return {...r,bobinas,codigos:bobinas.map(b=>b.codigo),itens:bobinas.flatMap(b=>b.itens),caixas:sum(bobinas,b=>b.caixas),kg:sum(bobinas,b=>b.kg),apara:sum(bobinas,b=>b.apara),pesoRodado:sum(bobinas,b=>b.consumido)}}
+  /* lançamento antigo, sem dados por bobina: dá para separar por medida, não por código */
+  if(r.codigos.some(temCod))return r;
+  const I=r.itens.filter(casa),kg=sum(I,i=>i.kg),f=r.kg>0?kg/r.kg:0,kb=(L,b)=>sum(L.filter(i=>+i.boca===+b.boca),i=>i.kg);
+  return {...r,itens:I,kg,caixas:sum(I,i=>i.caixas),apara:r.apara*f,pesoRodado:r.pesoRodado*f,bobinas:r.bobinas.filter(b=>kb(I,b)>0).map(b=>({...b,peso:b.peso*kb(I,b)/kb(r.itens,b)}))};
+}
+const filtraPC=F=>filtra(F.PC,txtP).map(recorta);
+const notaBusca=()=>busca()?' Com a busca, os totais somam só a parte que corresponde a ela; em bobina com várias medidas, a apara é dividida na proporção dos quilos.':'';
 const ok=r=>!r.cancelado&&r.status!=='aberta';   // produção em aberto ainda não entra nos totais
 const sum=(l,f)=>l.reduce((s,r)=>s+(Number(f(r))||0),0);
 const pct=(a,b)=>b>0?nf(a/b*100,1)+'%':'–';
@@ -247,7 +283,7 @@ function resumoOps(B,A,PC){
 }
 function rPainel(F){
   const {de,ate}=periodo();precisa(de,ate);
-  const B=filtra(F.B,txtB),A=filtra(F.A,txtA),PC=filtra(F.PC,txtP);
+  const B=filtra(F.B,txtB),A=filtra(F.A,txtA),PC=filtraPC(F);
   const b=B.filter(ok),a=A.filter(ok),p=PC.filter(ok);
   const kg=sum(b,r=>r.peso),apx=sum(a,r=>r.kg),cx=sum(p,r=>r.caixas),kgp=sum(p,r=>r.kg),app=sum(p,r=>r.apara);
   const op=geral()?$('fl-op').value:S.me.mat;
@@ -281,7 +317,7 @@ function rPainel(F){
   const L=Object.values(dt).sort((x,y)=>(y.data+y.turno).localeCompare(x.data+x.turno));
   $('pn-dt').innerHTML=`<thead><tr><th>Data</th><th>Turno</th><th>Operador</th><th class="n">Bobinas</th><th class="n">Kg extr.</th><th class="n">Aparas ext.</th><th class="n">Caixas</th><th class="n">Kg pic.</th><th class="n">Aparas pic.</th></tr></thead><tbody>`+
     (L.slice(0,300).map(o=>`<tr><td>${br(o.data)}</td><td>${TUR[o.turno]||''}</td><td>${esc(nomeDe(o.mat))}</td><td class="n">${ni(o.bob)}</td><td class="n">${nf(o.kg)}</td><td class="n">${nf(o.apx)}</td><td class="n">${ni(o.cx)}</td><td class="n">${nf(o.kgp)}</td><td class="n">${nf(o.app)}</td></tr>`).join('')||'<tr><td colspan="9" class="muted">Nenhum lançamento no período.</td></tr>')+'</tbody>';
-  $('pn-nota').textContent=(L.length>300?'Mostrando 300 de '+L.length+' linhas; a lista completa sai nos relatórios. ':'')+'Atualiza sozinho a cada minuto.';
+  $('pn-nota').textContent=(L.length>300?'Mostrando 300 de '+L.length+' linhas; a lista completa sai nos relatórios. ':'')+'Atualiza sozinho: últimos 7 dias a cada minuto, dias mais antigos a cada 5 minutos.'+notaBusca();
 }
 /* kg por boca: o que saiu em caixas × o que foi consumido das bobinas mães (nos lançamentos antigos, só as que terminaram) */
 function porBoca(p){
@@ -332,20 +368,25 @@ function rPicLista(F){
   rPicForm();
 }
 
+/* data aceita: de 60 dias atrás até hoje (o banco confere também) */
+const DIAS=60;
+function dataRuim(d){return !d?'Informe a data.':d>hoje()?'A data '+br(d)+' ainda não chegou. Confira o dia, o mês e o ano.':d<addD(hoje(),-DIAS)?'A data '+br(d)+' é antiga demais (mais de '+DIAS+' dias). Confira o dia, o mês e o ano.':''}
+
 /* ---------- extrusão ---------- */
 async function salvarBobina(e){
   e.preventDefault();const err=$('ex-err');err.textContent='';
   const data=$('ex-data').value,turno=$('ex-turno').value,peso=num('ex-peso'),boca=num('ex-boca'),esp=num('ex-esp'),maquina=$('ex-maq').value;
   if(!S.maqs.length){err.textContent='Nenhuma extrusora cadastrada. Peça ao usuário master para cadastrar as extrusoras.';return}
   if(!maquina){err.textContent='Selecione a extrusora em que a bobina foi produzida.';$('ex-maq').focus();return}
-  if(!data||peso<=0||boca<=0||esp<=0){err.textContent='Preencha data, peso, boca e espessura.';return}
+  if(dataRuim(data)){err.textContent=dataRuim(data);$('ex-data').focus();return}
+  if(peso<=0||boca<=0||esp<=0){err.textContent='Preencha peso, boca e espessura.';return}
   if(peso>5000||esp>1000||boca>1000){err.textContent='Confira os valores: algum número parece alto demais.';return}
   const btn=$('ex-btn');btn.disabled=true;
   try{
     const r=await q(sb.rpc('nova_bobina',{p_data:data,p_turno:turno,p_maquina:maquina,p_peso:peso,p_boca:boca,p_esp:esp,p_obs:$('ex-obs').value.trim()}));
     const row=Array.isArray(r)?r[0]:r;const b=rowB(row);S.B.set(b.codigo,b);
     S.ult={...b,nome:S.me.nome};showUlt();
-    for(const id of ['ex-peso','ex-boca','ex-esp'])$(id).value='';
+    for(const id of ['ex-peso','ex-boca','ex-esp'])$(id).value='';virouTurno();
     $('ex-peso').focus();toast('Bobina '+b.codigo+' salva');render();
   }catch(x){err.textContent=erroTxt(x)}finally{btn.disabled=false}
 }
@@ -420,11 +461,12 @@ async function etiqueta(codigo){
 async function salvarApara(e){
   e.preventDefault();const err=$('ax-err');err.textContent='';
   const data=$('ax-data').value,turno=$('ax-turno').value,kg=num('ax-kg');
-  if(!data||kg<=0){err.textContent='Informe a data e os quilos de aparas.';return}
+  if(dataRuim(data)){err.textContent=dataRuim(data);$('ax-data').focus();return}
+  if(kg<=0){err.textContent='Informe os quilos de aparas.';return}
   const btn=$('ax-btn');btn.disabled=true;
   try{
     const r=await q(sb.from('aparas_ext').insert({mat:S.me.mat,data,turno,kg,obs:$('ax-obs').value.trim()}).select().single());
-    S.A.set(r.id,rowA(r));$('ax-kg').value='';$('ax-obs').value='';toast(nf(kg,2)+' kg de aparas salvos');render();
+    S.A.set(r.id,rowA(r));$('ax-kg').value='';$('ax-obs').value='';virouTurno();toast(nf(kg,2)+' kg de aparas salvos');render();
   }catch(x){err.textContent=erroTxt(x)}finally{btn.disabled=false}
 }
 
@@ -450,7 +492,9 @@ async function carregarAbertas(){
     q(sb.from('picotagem').select('*').eq('status','aberta').eq('cancelado',false)),
     q(sb.from('bobinas').select('codigo,boca,peso,saldo,espessura,maquina,mat,pic_status,pic_maquina,pic_mat,pic_em,cancelado').in('pic_status',['em_uso','na_maquina']))]);
   S.AB=a.map(rowP);S.NM=n.filter(b=>!(b.cancelado&&b.pic_status==='na_maquina'));S.AB.forEach(p=>S.PC.set(p.id,p));
-  for(const id of [...S.PC.keys()]){const p=S.PC.get(id);if(p.status==='aberta'&&!S.AB.some(x=>x.id===id))S.PC.delete(id)}
+  /* deixou de estar aberta: busca como ficou (encerrada) ou tira da lista (descartada) */
+  const foi=[...S.PC.values()].filter(p=>p.status==='aberta'&&!S.AB.some(x=>x.id===p.id)).map(p=>p.id);
+  if(foi.length){const v=await q(sb.from('picotagem').select('*').in('id',foi));foi.forEach(id=>S.PC.delete(id));v.forEach(r=>S.PC.set(r.id,rowP(r)))}
 }
 async function aposPic(r){const p=rowP(Array.isArray(r)?r[0]:r);S.PC.set(p.id,p);try{await carregarAbertas()}catch{}render();return p}
 function avisoBob(b,maq){
@@ -571,7 +615,7 @@ async function salvarPic(e){
   if(ab&&S.fb)return salvarBobPic(ab);
   if(ab)return encerrar(ab);
   const data=$('pc-data').value,turno=$('pc-turno').value,maquina=$('pc-maq').value;
-  if(!data){err.textContent='Informe a data.';return}
+  if(dataRuim(data)){err.textContent=dataRuim(data);$('pc-data').focus();return}
   if(!S.cs.length){err.textContent='Nenhuma máquina de corte e solda cadastrada. Peça ao usuário master para cadastrar as máquinas.';return}
   if(!maquina){err.textContent='Selecione a máquina de corte e solda.';$('pc-maq').focus();return}
   const oc=abertaNa(maquina);if(oc){err.textContent='A '+maquina+' já tem produção em aberto de '+nomeDe(oc.mat)+'.';return}
@@ -657,18 +701,18 @@ function relDados(F){
     rows=L.map(r=>({_r:r,_s:'apx',v:[br(r.data),TUR[r.turno],r.nome,r.mat,r.kg,r.obs,sitTxt(r)]}))}
   else if(t==='pic'){const L=filtra(F.PC,txtP);cols=['Data','Turno','Picotador','Matrícula','Corte e solda','Medidas','Caixas','Kg produzido','Peso rodado (kg)','Aparas (kg)','Bobinas mães','Observação','Situação'];
     rows=L.map(r=>({_r:r,_s:'pic',v:[br(r.data),TUR[r.turno],r.nome,r.mat,r.maquina||'',juntaMed(r.itens).map(i=>i.medida+' ('+i.caixas+' cx'+(i.peso_un?', '+String(i.peso_un).replace('.',',')+' g/un':'')+')').join('; '),r.caixas,r.kg,r.pesoRodado,r.apara,r.bobinas.map(b=>b.codigo+(b.situacao?' ('+(b.situacao==='ficou'?'ficou na máquina':'terminou')+(fechou(b)?', '+pct(+b.kg,+b.consumido):'')+')':'')).join('; ')||r.codigos.join('; '),r.obs,sitTxt(r)]}))}
-  else if(t==='boca'){const PB=porBoca(filtra(F.PC,txtP).filter(ok));cols=['Boca (cm)','Caixas','Kg produzido','Bobinas que terminaram','Kg consumido das bobinas','Rendimento'];
+  else if(t==='boca'){const PB=porBoca(filtraPC(F).filter(ok));cols=['Boca (cm)','Caixas','Kg produzido','Bobinas que terminaram','Kg consumido das bobinas','Rendimento'];
     rows=PB.map(o=>({v:[o.boca==null?'sem boca (antigo)':o.boca,o.cx,+o.kg.toFixed(2),o.nb,+o.kb.toFixed(2),pct(o.kg,o.kb)]}))}
-  else if(t==='apr'){const R=aprOps(usosBob(filtra(F.PC,txtP)));cols=['Operador','Matrícula','Bobinas rodadas','Bobinas que terminaram','Caixas','Kg consumido','Kg produzido','Aparas (kg)','Diferença (kg)','Aproveitamento'];
+  else if(t==='apr'){const R=aprOps(usosBob(filtraPC(F)));cols=['Operador','Matrícula','Bobinas rodadas','Bobinas que terminaram','Caixas','Kg consumido','Kg produzido','Aparas (kg)','Diferença (kg)','Aproveitamento'];
     const l=(o,n,m)=>({v:[n,m,o.n,o.te,o.cx,+o.cons.toFixed(2),+o.kg.toFixed(2),+o.ap.toFixed(2),+o.dif.toFixed(2),pct(o.kg,o.cons)]});rows=R.map(o=>l(o,o.nome,o.mat));
     if(R.length>1){const T={};for(const k of ['n','te','cx','cons','kg','ap','dif'])T[k]=sum(R,o=>o[k]);rows.push({...l(T,'Média geral',''),tot:true})}}
   else if(t==='apb'){const qq=$('fl-q').value.trim().toLowerCase();
     const U=usosBob(filtra(F.PC,txtP)).filter(({p,b})=>!qq||[b.codigo,p.maquina,p.nome,p.obs,...b.itens.map(i=>i.medida)].join(' ').toLowerCase().includes(qq));
     cols=['Bobina mãe','Data','Turno','Picotador','Corte e solda','Peso original (kg)','Peso recebido (kg)','Medidas','Caixas','Kg produzido','Aparas (kg)','Diferença (kg)','Ficou para o próximo (kg)','Aproveitamento','Situação'];
     rows=U.map(({p,b,kg,ap,cons,dif})=>({v:[b.codigo,br(p.data),TUR[p.turno],p.nome,p.maquina,+b.peso,saldoB(b),juntaMed(b.itens).map(i=>i.medida+' ('+i.caixas+' cx, '+String(i.peso_un).replace('.',',')+' g/un)').join('; '),+b.caixas,kg,ap,+dif.toFixed(2),b.situacao==='ficou'?+b.saldo_fim:0,pct(kg,cons),b.situacao==='ficou'?'Ficou na máquina':'Terminou']}))}
-  else if(t==='med'){const L=filtra(F.PC,txtP).filter(ok);const m={};L.forEach(r=>r.itens.forEach(i=>{const o=m[i.medida+'|'+r.mat]??={med:i.medida,nome:r.nome,mat:r.mat,cx:0,kg:0,n:0};o.cx+=+i.caixas||0;o.kg+=+i.kg||0;o.n++}));
+  else if(t==='med'){const L=filtraPC(F).filter(ok);const m={};L.forEach(r=>r.itens.forEach(i=>{const o=m[i.medida+'|'+r.mat]??={med:i.medida,nome:r.nome,mat:r.mat,cx:0,kg:0,n:0};o.cx+=+i.caixas||0;o.kg+=+i.kg||0;o.n++}));
     cols=['Medida','Picotador','Matrícula','Lançamentos','Caixas','Kg'];rows=Object.values(m).sort((a,b)=>a.med.localeCompare(b.med)||b.cx-a.cx).map(o=>({v:[o.med,o.nome,o.mat,o.n,o.cx,+o.kg.toFixed(2)]}))}
-  else{const R=resumoOps(filtra(F.B,txtB),filtra(F.A,txtA),filtra(F.PC,txtP));cols=['Operador','Matrícula','Bobinas','Kg extrusado','Aparas extrusão (kg)','Caixas','Kg picotado','Peso rodado (kg)','Aparas picotagem (kg)','% aparas'];
+  else{const R=resumoOps(filtra(F.B,txtB),filtra(F.A,txtA),filtraPC(F));cols=['Operador','Matrícula','Bobinas','Kg extrusado','Aparas extrusão (kg)','Caixas','Kg picotado','Peso rodado (kg)','Aparas picotagem (kg)','% aparas'];
     rows=R.map(o=>({v:[o.nome,o.mat,o.bob,+o.kg.toFixed(2),+o.apx.toFixed(2),o.cx,+o.kgp.toFixed(2),+o.rod.toFixed(2),+o.app.toFixed(2),pct(o.apx+o.app,o.kg+o.kgp+o.apx+o.app)]}))}
   return {t,cols,rows,titulo:$('rl-tipo').selectedOptions[0].textContent};
 }
@@ -692,9 +736,12 @@ function rRel(F){
   if(R.rows.length>500)$('rl-sub').textContent+=' · tela mostra 500; os arquivos levam todas';
   if(P(S.me,'master')&&!m)$('rl-sub').textContent+=' · este relatório é um resumo: para cancelar ou desfazer, abra Bobinas extrusadas, Aparas da extrusão ou Produção de picotagem';
   if(R.t==='apr'||R.t==='apb')$('rl-sub').textContent+=' · aproveitamento = kg produzido ÷ kg consumido da bobina. Diferença = peso que não apareceu nem em caixas nem em apara. Entram só turnos encerrados com fechamento por bobina.';
+  if(['med','boca','apr','res'].includes(R.t)&&busca())$('rl-sub').textContent+=' ·'+notaBusca();
   rRel.last=R;
 }
 async function exportar(tipo){
+  /* o arquivo sai com os dados de agora e do período inteiro */
+  try{const {de,ate}=periodo();await garantir(de,ate);if(!S.lo)return;await refresca(15000)}catch(e){toast(erroTxt(e),true);return}
   const R=relDados(flat());const {de,ate}=periodo();const nome='relatorio-'+R.t+'-'+de+'_a_'+ate;
   const txt=(c,v)=>typeof v==='number'?String(v).replace('.',','):String(v??'');
   if(tipo==='copy'){const tsv=[R.cols,...R.rows.map(r=>r.v)].map(l=>l.map((v,j)=>txt(R.cols[j],v)).join('\t')).join('\n');try{await navigator.clipboard.writeText(tsv);toast('Tabela copiada. Cole no Excel ou Google Planilhas.')}catch{toast('Não foi possível copiar.',true)}return}
@@ -702,7 +749,7 @@ async function exportar(tipo){
   try{
     if(tipo==='xlsx'){const X=await libX();const wb=X.utils.book_new();
       const ws=X.utils.aoa_to_sheet([[R.titulo+' · '+br(de)+' a '+br(ate)],[],R.cols,...R.rows.map(r=>r.v)]);ws['!cols']=R.cols.map(c=>({wch:Math.max(10,c.length+2)}));X.utils.book_append_sheet(wb,ws,R.titulo.slice(0,31));
-      if(R.t!=='res'){const F=flat();const RS=resumoOps(filtra(F.B,txtB),filtra(F.A,txtA),filtra(F.PC,txtP));X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet([['Operador','Matrícula','Bobinas','Kg extrusado','Aparas extrusão (kg)','Caixas','Kg picotado','Peso rodado (kg)','Aparas picotagem (kg)'],...RS.map(o=>[o.nome,o.mat,o.bob,+o.kg.toFixed(2),+o.apx.toFixed(2),o.cx,+o.kgp.toFixed(2),+o.rod.toFixed(2),+o.app.toFixed(2)])]),'Resumo por operador')}
+      if(R.t!=='res'){const F=flat();const RS=resumoOps(filtra(F.B,txtB),filtra(F.A,txtA),filtraPC(F));X.utils.book_append_sheet(wb,X.utils.aoa_to_sheet([['Operador','Matrícula','Bobinas','Kg extrusado','Aparas extrusão (kg)','Caixas','Kg picotado','Peso rodado (kg)','Aparas picotagem (kg)'],...RS.map(o=>[o.nome,o.mat,o.bob,+o.kg.toFixed(2),+o.apx.toFixed(2),o.cx,+o.kgp.toFixed(2),+o.rod.toFixed(2),+o.app.toFixed(2)])]),'Resumo por operador')}
       salvar(nome+'.xlsx',new Blob([X.write(wb,{type:'array',bookType:'xlsx'})]));}
     if(tipo==='pdf'){const {jsPDF}=await libPdf();const pdf=new jsPDF({orientation:'landscape',unit:'mm',format:'a4'});
       pdf.setFont('helvetica','bold');pdf.setFontSize(15);pdf.text(R.titulo,12,14);pdf.setFont('helvetica','normal');pdf.setFontSize(10);
@@ -720,7 +767,7 @@ async function cancelar(i,desfazer){
     if(await ask('Desfazer o cancelamento?',`${oQue[0].toUpperCase()+oQue.slice(1)} volta a valer e entra de novo nos totais.${r._s==='pic'?' As bobinas mães voltam para a situação que essa produção deixou.':''} Motivo do cancelamento: ${x.motivoCancel||'–'}.`)===null)return;
   }else{
     for(;;){
-      why=await ask('Cancelar '+oQue+'?',`O lançamento fica no histórico como cancelado e sai dos totais. Dá para desfazer depois.${r._s==='pic'?' As bobinas mães voltam para onde estavam antes dessa produção.':''}`,'Motivo do cancelamento (obrigatório)','');
+      why=await ask('Cancelar '+oQue+'?',`O lançamento fica no histórico como cancelado e sai dos totais. Dá para desfazer depois.${r._s==='bob'?' Se ela já foi usada na picotagem, cancele primeiro a produção da picotagem.':''}${r._s==='pic'?' As bobinas mães voltam para onde estavam antes dessa produção.':''}`,'Motivo do cancelamento (obrigatório)','');
       if(why===null)return;if(why.trim().length>=3)break;toast('Escreva o motivo do cancelamento.',true);
     }
   }
@@ -757,7 +804,7 @@ async function novoUsuario(e,master){
       for(const f of ['su-pass','su-pass2'])$(f).value='';await entrar();toast('Usuário master criado. Cadastre as máquinas e os operadores.');
     }else{
       const p=await q(sb.rpc('criar_usuario',{p_nome:nome,p_login:login,p_senha:senha,p_ext:$('us-p-ext').checked,p_pic:$('us-p-pic').checked,p_geral:$('us-p-geral').checked,p_master:$('us-p-master').checked}));
-      for(const f of ['us-nome','us-user','us-pass'])$(f).value='';
+      $('f-us').reset(); /* limpa também as caixas de acesso: Master não passa para o próximo */
       await carregarUsuarios();fillOps();render();toast('Usuário '+nome+' cadastrado com matrícula '+(Array.isArray(p)?p[0]:p).mat);
     }
   }catch(x){err.textContent=erroTxt(x)}finally{btn.disabled=false}
@@ -809,7 +856,7 @@ async function liberar(cod,fin){
 }
 $('ex-ult').addEventListener('click',e=>{if(e.target.id==='ex-etq')etiqueta(S.ult.codigo);if(e.target.id==='ex-cop')navigator.clipboard.writeText(S.ult.codigo).then(()=>toast('Código copiado'),()=>toast('Não foi possível copiar',true))});
 for(const id of ['ex-data','ex-turno','pc-data','pc-turno'])$(id).addEventListener('change',render);
-for(const id of ['fl-per','fl-de','fl-ate','fl-op','fl-tu','rl-tipo'])$(id).addEventListener('change',e=>{if(e.target.id==='fl-de'||e.target.id==='fl-ate')$('fl-per').value='pers';render()});
+for(const id of ['fl-per','fl-de','fl-ate','fl-op','fl-tu','rl-tipo'])$(id).addEventListener('change',e=>{if(e.target.id==='fl-de'||e.target.id==='fl-ate')$('fl-per').value='pers';render();refrescaTela()});
 let rT;$('fl-q').addEventListener('input',()=>{clearTimeout(rT);rT=setTimeout(render,150)});
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
   if(b.dataset.v)go(b.dataset.v);
@@ -830,13 +877,16 @@ document.addEventListener('change',async e=>{const t=e.target;if(!t.dataset.um)r
   try{await q(sb.from('perfis').update({['perm_'+t.dataset.up]:t.checked}).eq('id',u.id));await carregarUsuarios();toast('Acesso de '+u.nome+' atualizado')}catch(x){t.checked=!t.checked;toast(erroTxt(x),true)}});
 
 /* ---------- início ---------- */
-function setDefaults(){S.pad=[dataTurno(),turnoAgora()];for(const p of ['ex','ax','pc']){$(p+'-data').value=S.pad[0];$(p+'-turno').value=S.pad[1]}}
-/* virou o turno com o app aberto: atualiza os campos que ninguém mexeu e avisa */
+function setDefaults(){const n=[dataTurno(),turnoAgora()];S.vez=n.join();S.pad={};for(const p of ['ex','ax','pc']){S.pad[p]=n;$(p+'-data').value=n[0];$(p+'-turno').value=n[1]}}
+/* virou o turno com o app aberto: atualiza os campos que ninguém mexeu e avisa.
+   Formulário com número digitado espera: muda assim que o lançamento for salvo. */
 function virouTurno(){
-  const [d,t]=S.pad||[],nd=dataTurno(),nt=turnoAgora();if(d===nd&&t===nt)return;
-  S.pad=[nd,nt];
-  for(const [p,campo] of [['ex','ex-peso'],['ax','ax-kg'],['pc',null]])
-    if($(p+'-data').value===d&&$(p+'-turno').value===t&&!(campo&&$(campo).value)&&!(p==='pc'&&S.pb.length)){$(p+'-data').value=nd;$(p+'-turno').value=nt}
+  const nd=dataTurno(),nt=turnoAgora();
+  for(const [p,campo] of [['ex','ex-peso'],['ax','ax-kg'],['pc',null]]){
+    const [d,t]=S.pad?.[p]||[];if(d===nd&&t===nt)continue;
+    if($(p+'-data').value===d&&$(p+'-turno').value===t&&!(campo&&$(campo).value)&&!(p==='pc'&&S.pb.length)){$(p+'-data').value=nd;$(p+'-turno').value=nt;S.pad[p]=[nd,nt]}
+  }
+  if(S.vez===nd+','+nt)return;S.vez=nd+','+nt;
   $('av-turno-t').textContent='Começou o '+TUR[nt]+' turno. Confira os campos Data e Turno antes de salvar.';$('av-turno').hidden=false;
 }
 async function start(){
