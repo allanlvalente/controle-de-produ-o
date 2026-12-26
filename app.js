@@ -63,14 +63,20 @@ async function lerTudo(tabela,de,ate){
   }
   return out;
 }
+/* cada consulta e cada gravação recebe um número em ordem: uma resposta atrasada não passa por cima de um dado mais novo */
+let nv=0;const vis=new Map();
+const poe=(M,id,v,n=++nv)=>{if((vis.get(id)||0)>n)return;vis.set(id,n);M.set(id,v)};
+const tira=(M,id,n=++nv)=>{if((vis.get(id)||0)>n)return;vis.set(id,n);M.delete(id)};
 async function buscarPeriodo(de,ate){
+  const n=++nv;
   const [b,a,p]=await Promise.all([lerTudo('bobinas',de,ate),lerTudo('aparas_ext',de,ate),lerTudo('picotagem',de,ate)]);
-  b.forEach(r=>S.B.set(r.codigo,rowB(r)));a.forEach(r=>S.A.set(r.id,rowA(r)));p.forEach(r=>S.PC.set(r.id,rowP(r)));
+  b.forEach(r=>poe(S.B,r.codigo,rowB(r),n));a.forEach(r=>poe(S.A,r.id,rowA(r),n));p.forEach(r=>poe(S.PC,r.id,rowP(r),n));
 }
+/* ano digitado pela metade (0002, 0202...) não pode baixar o histórico inteiro, e depois de amanhã não há o que buscar */
+const dentro=({de,ate})=>({de:de<'2020-01-01'?'2020-01-01':de,ate:ate>addD(hoje(),1)?addD(hoje(),1):ate});
 /* garante que o período [de, ate] está carregado */
 async function garantir(de,ate){
-  /* ano digitado pela metade (0002, 0202...) não pode baixar o histórico inteiro */
-  if(de<'2020-01-01')de='2020-01-01';if(ate>addD(hoje(),1))ate=addD(hoje(),1);if(de>ate)return false;
+  ({de,ate}=dentro({de,ate}));if(de>ate)return false;
   if(S.lo&&de>=S.lo&&ate<=S.hi)return false;
   const partes=[];
   if(!S.lo)partes.push([de,ate]);
@@ -82,8 +88,8 @@ async function garantir(de,ate){
 /* os últimos 7 dias se atualizam a cada minuto; o que é mais antigo, ao abrir a tela, trocar o período, exportar e a cada 5 minutos */
 let antigo={k:'',em:0};
 async function refresca(ms=0){
-  const {de,ate}=periodo(),lim=addD(hoje(),-8),fim=ate<lim?ate:lim,k=de+ate;
-  if(!S.me||!S.lo||de>fim||de<S.lo||ate>S.hi||(antigo.k===k&&Date.now()-antigo.em<ms))return false;
+  const {de,ate}=dentro(periodo()),lim=addD(hoje(),-8),fim=ate<lim?ate:lim,k=de+ate;
+  if(!S.me||!S.lo||de>fim||de<S.lo||fim>S.hi||(antigo.k===k&&Date.now()-antigo.em<ms))return false;
   await buscarPeriodo(de,fim);antigo={k,em:Date.now()};return true;
 }
 const naTela=()=>['painel','relatorios'].includes(S.view);
@@ -150,8 +156,12 @@ async function logout(m){
 /* encerra só neste computador e funciona também sem internet */
 const apagaChaves=st=>{try{for(const k of Object.keys(st))if(/^sb-.*-auth-token/.test(k))st.removeItem(k)}catch{}};
 async function encerraSessao(){try{await sb.auth.signOut({scope:'local'})}catch{}apagaChaves(sessionStorage)}
+const saiu=ses=>ses!==S.ses;
+const naoSalvou=(ses,x,el)=>{if(saiu(ses))toast('Atenção: o último lançamento do operador que saiu pode não ter sido salvo. Confira ao entrar de novo.',true);else el.textContent=erroTxt(x)};
 /* o que o operador anterior leu ou digitou não passa para o próximo */
 function limpaTela(){
+  S.ses=(S.ses||0)+1;S.outra=null; /* o que ainda estava sendo salvo não mexe mais na tela */
+  for(const id of ['ex-btn','ax-btn','pc-btn','pc-add'])$(id).disabled=false;
   window.zeraCalculadora?.();
   S.pb=[];S.fb=null;S.piId=null;S.ult=null;S.sol=null;$('ex-ult').hidden=true;$('av-turno').hidden=true;
   for(const id of ['ex-peso','ex-boca','ex-esp','ex-obs','ax-kg','ax-obs','pc-cod','pc-obs','pc-ap'])$(id).value='';
@@ -186,7 +196,7 @@ function showApp(){
   $('fl-op-w').hidden=!geral();
   fillOps();render();
 }
-function go(v){S.view=v;showApp();scrollTo(0,0);refrescaTela()}
+function go(v,outra){S.outra=outra||null;S.view=v;showApp();scrollTo(0,0);refrescaTela()}
 
 /* ---------- máquinas ---------- */
 const MQ={ext:{lista:()=>S.maqs,sel:'ex-maq',px:'mq',nome:'extrusora',vazio:'Nenhuma extrusora cadastrada. Cadastre ao menos uma para liberar os lançamentos de bobina.'},
@@ -351,7 +361,7 @@ function rAgora(){
   $('pn-agora').innerHTML='<thead><tr><th>Máquina</th><th>Situação</th><th>Operador</th><th>Desde</th><th>Bobinas na máquina</th><th></th></tr></thead><tbody>'+
     (ms.map(m=>{const ab=abertaNa(m),hd=naMaq(m);
       if(ab){const h=ab.abertoEm?(agora-new Date(ab.abertoEm))/36e5:0;
-        return `<tr><td><b>${esc(m)}</b></td><td><span class="tag">Em produção</span>${h>12?` <span class="tag r">aberta há ${ni(h)} h — esqueceram de fechar?</span>`:''}</td><td>${esc(nomeDe(ab.mat))}</td><td>${dataHora(ab.abertoEm)}</td><td class="small">${ab.bobinas.map(b=>esc(b.codigo)+' · boca '+nf(b.boca)).join('<br>')}</td><td>${P(S.me,'master')?`<button class="lnk danger" data-dsc="${esc(ab.id)}">Descartar</button>`:''}</td></tr>`}
+        return `<tr><td><b>${esc(m)}</b></td><td><span class="tag">Em produção</span>${h>12?` <span class="tag r">aberta há ${ni(h)} h — esqueceram de fechar?</span>`:''}</td><td>${esc(nomeDe(ab.mat))}</td><td>${dataHora(ab.abertoEm)}</td><td class="small">${ab.bobinas.map(b=>esc(b.codigo)+' · boca '+nf(b.boca)).join('<br>')}</td><td>${P(S.me,'master')?`${ab.mat!==S.me.mat?`<button class="lnk" data-outra="${esc(ab.id)}">Fechar pelo operador</button>`:''}<button class="lnk danger" data-dsc="${esc(ab.id)}">Descartar</button>`:''}</td></tr>`}
       if(hd.length)return `<tr><td><b>${esc(m)}</b></td><td><span class="tag a">Parada com bobina</span></td><td>${esc(nomeDe(hd[0].pic_mat))} deixou</td><td>${dataHora(hd[0].pic_em)}</td><td class="small">${hd.map(b=>esc(b.codigo)+' · boca '+nf(b.boca)).join('<br>')}</td><td></td></tr>`;
       return `<tr><td><b>${esc(m)}</b></td><td class="muted">Livre</td><td></td><td></td><td></td><td></td></tr>`}).join('')||'<tr><td colspan="6" class="muted">Nenhuma máquina de corte e solda cadastrada.</td></tr>')+'</tbody>';
 }
@@ -366,8 +376,8 @@ function rExt(F){
 function rPicLista(F){
   const ab=minha();
   const d=ab?ab.data:($('pc-data').value||dataTurno()),t=ab?ab.turno:$('pc-turno').value;precisa(d,d);
-  const l=F.PC.filter(r=>r.mat===S.me.mat&&r.data===d&&r.turno===t),v=l.filter(ok);
-  $('pc-meu-sub').textContent=br(d)+' · '+TUR[t]+' turno';
+  const l=F.PC.filter(r=>r.mat===(ab||S.me).mat&&r.data===d&&r.turno===t),v=l.filter(ok);
+  $('pc-meu-sub').textContent=(ab&&ab.mat!==S.me.mat?nomeDe(ab.mat)+' · ':'')+br(d)+' · '+TUR[t]+' turno';
   $('pc-meu').innerHTML=`<span>Caixas <b>${cxu(uni(v.flatMap(r=>r.itens)))}</b></span><span>Produzido <b>${nf(sum(v,r=>r.kg))} kg</b></span><span>Aparas <b>${nf(sum(v,r=>r.apara))} kg</b></span>`;
   $('pc-lista').innerHTML='<thead><tr><th>Máquina</th><th>Medidas</th><th class="n">Caixas</th><th class="n">Kg</th><th>Bobinas</th></tr></thead><tbody>'+
     (l.map(r=>`<tr class="${r.cancelado?'cx':''}"><td>${esc(r.maquina||'–')}${r.status==='aberta'?' <span class="tag a">em aberto</span>':''}</td><td>${esc(juntaMed(r.itens).map(i=>i.medida+' ('+cxTxt(i)+')').join(', '))}</td><td class="n">${cxu(uni(r.itens))}</td><td class="n">${nf(r.kg)}</td><td class="small">${r.bobinas.map(b=>esc(b.codigo)+(fechou(b)?' '+pct(+b.kg,+b.consumido):'')+(b.situacao==='ficou'?' <span class="tag a">ficou</span>':'')).join(', ')}</td></tr>`).join('')||'<tr><td colspan="5" class="muted">Nenhuma produção neste turno ainda.</td></tr>')+'</tbody>';
@@ -375,7 +385,7 @@ function rPicLista(F){
 }
 
 /* data aceita: de 60 dias atrás até hoje (o banco confere também) */
-const DIAS=60;
+const DIAS=60,APARA_MAX=1000; /* kg por lançamento de apara da extrusão */
 function dataRuim(d){return !d?'Informe a data.':d>hoje()?'A data '+br(d)+' ainda não chegou. Confira o dia, o mês e o ano.':d<addD(hoje(),-DIAS)?'A data '+br(d)+' é antiga demais (mais de '+DIAS+' dias). Confira o dia, o mês e o ano.':''}
 
 /* ---------- extrusão ---------- */
@@ -387,14 +397,14 @@ async function salvarBobina(e){
   if(dataRuim(data)){err.textContent=dataRuim(data);$('ex-data').focus();return}
   if(peso<=0||boca<=0||esp<=0){err.textContent='Preencha peso, boca e espessura.';return}
   if(peso>5000||esp>1000||boca>1000){err.textContent='Confira os valores: algum número parece alto demais.';return}
-  const btn=$('ex-btn');btn.disabled=true;
+  const btn=$('ex-btn'),ses=S.ses;btn.disabled=true;
   try{
     const r=await q(sb.rpc('nova_bobina',{p_data:data,p_turno:turno,p_maquina:maquina,p_peso:peso,p_boca:boca,p_esp:esp,p_obs:$('ex-obs').value.trim()}));
-    const row=Array.isArray(r)?r[0]:r;const b=rowB(row);S.B.set(b.codigo,b);
+    const row=Array.isArray(r)?r[0]:r;const b=rowB(row);poe(S.B,b.codigo,b);if(saiu(ses))return;
     S.ult={...b,nome:S.me.nome};showUlt();
     for(const id of ['ex-peso','ex-boca','ex-esp'])$(id).value='';virouTurno();
     $('ex-peso').focus();toast('Bobina '+b.codigo+' salva');render();
-  }catch(x){err.textContent=erroTxt(x)}finally{btn.disabled=false}
+  }catch(x){naoSalvou(ses,x,err)}finally{if(!saiu(ses))btn.disabled=false}
 }
 const LIBS={};
 function lib(src,g){return LIBS[src]??=new Promise((r,j)=>{const s=document.createElement('script');s.src=src;s.onload=()=>r(window[g]);s.onerror=()=>{delete LIBS[src];j(new Error('Não foi possível carregar a biblioteca. Verifique a internet.'))};document.head.appendChild(s)})}
@@ -414,7 +424,7 @@ function salvar(filename,data){
 async function acharBobina(code,fresco){
   const p=parseCod(code);if(!p)return null;
   let b=fresco?null:S.B.get(p.codigo);
-  if(!b){const r=await q(sb.from('bobinas').select('*').eq('codigo',p.codigo).maybeSingle());if(!r)return null;b=rowB(r);S.B.set(b.codigo,b)}
+  if(!b){const r=await q(sb.from('bobinas').select('*').eq('codigo',p.codigo).maybeSingle());if(!r)return null;b=rowB(r);poe(S.B,b.codigo,b)}
   return {...b,nome:nomeDe(b.mat)};
 }
 /* Etiqueta para etiquetadora térmica.
@@ -469,11 +479,12 @@ async function salvarApara(e){
   const data=$('ax-data').value,turno=$('ax-turno').value,kg=num('ax-kg');
   if(dataRuim(data)){err.textContent=dataRuim(data);$('ax-data').focus();return}
   if(kg<=0){err.textContent='Informe os quilos de aparas.';return}
-  const btn=$('ax-btn');btn.disabled=true;
+  if(kg>APARA_MAX){err.textContent='Confira o valor: um lançamento de apara vai até '+ni(APARA_MAX)+' kg.';$('ax-kg').focus();return}
+  const btn=$('ax-btn'),ses=S.ses;btn.disabled=true;
   try{
     const r=await q(sb.from('aparas_ext').insert({mat:S.me.mat,data,turno,kg,obs:$('ax-obs').value.trim()}).select().single());
-    S.A.set(r.id,rowA(r));$('ax-kg').value='';$('ax-obs').value='';virouTurno();toast(nf(kg,2)+' kg de aparas salvos');render();
-  }catch(x){err.textContent=erroTxt(x)}finally{btn.disabled=false}
+    poe(S.A,r.id,rowA(r));if(saiu(ses))return;$('ax-kg').value='';$('ax-obs').value='';virouTurno();toast(nf(kg,2)+' kg de aparas salvos');render();
+  }catch(x){naoSalvou(ses,x,err)}finally{if(!saiu(ses))btn.disabled=false}
 }
 
 /* ---------- picotagem: ABRIR no início do turno, fechar CADA BOBINA, ENCERRAR no fim ---------- */
@@ -481,7 +492,8 @@ const UCX=()=>Math.max(1,Math.round(+window.CONFIG?.unidadesPorCaixa||6));
 const nfx=s=>parseFloat(String(s??'').replace(',','.'));
 const hora=ts=>ts?new Date(ts).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}):'';
 const dataHora=ts=>ts?new Date(ts).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'';
-const minha=()=>S.AB.find(p=>p.mat===S.me?.mat);
+/* a minha produção aberta, ou a de outro operador que o master escolheu fechar no Painel */
+const minha=()=>(S.outra&&P(S.me,'master')&&S.AB.find(p=>p.id===S.outra))||S.AB.find(p=>p.mat===S.me?.mat);
 const abertaNa=m=>S.AB.find(p=>p.maquina===m);
 const naMaq=m=>S.NM.filter(b=>b.pic_status==='na_maquina'&&b.pic_maquina===m);
 const novoIt=()=>({comprimento:'',caixas:'',soltas:'',peso_un:''});
@@ -512,15 +524,17 @@ async function buscaSoltas(m){
   }catch{}
 }
 async function carregarAbertas(){
+  const v0=++nv;
   const [a,n]=await Promise.all([
     q(sb.from('picotagem').select('*').eq('status','aberta').eq('cancelado',false)),
     q(sb.from('bobinas').select('codigo,boca,peso,saldo,espessura,maquina,mat,pic_status,pic_maquina,pic_mat,pic_em,cancelado').in('pic_status',['em_uso','na_maquina']))]);
-  S.AB=a.map(rowP);S.NM=n.filter(b=>!(b.cancelado&&b.pic_status==='na_maquina'));S.AB.forEach(p=>S.PC.set(p.id,p));
+  if(v0<S.abv)return; /* chegou atrasada: já há leitura ou gravação mais nova */
+  S.abv=v0;S.AB=a.map(rowP);S.NM=n.filter(b=>!(b.cancelado&&b.pic_status==='na_maquina'));S.AB.forEach(p=>poe(S.PC,p.id,p,v0));
   /* deixou de estar aberta: busca como ficou (encerrada) ou tira da lista (descartada) */
   const foi=[...S.PC.values()].filter(p=>p.status==='aberta'&&!S.AB.some(x=>x.id===p.id)).map(p=>p.id);
-  if(foi.length){const v=await q(sb.from('picotagem').select('*').in('id',foi));foi.forEach(id=>S.PC.delete(id));v.forEach(r=>S.PC.set(r.id,rowP(r)))}
+  if(foi.length){const n1=++nv,v=await q(sb.from('picotagem').select('*').in('id',foi)),tem=new Set(v.map(r=>r.id));foi.forEach(id=>{if(!tem.has(id))tira(S.PC,id,n1)});v.forEach(r=>poe(S.PC,r.id,rowP(r),n1))}
 }
-async function aposPic(r){const p=rowP(Array.isArray(r)?r[0]:r);S.PC.set(p.id,p);try{await carregarAbertas()}catch{}render();return p}
+async function aposPic(r){const p=rowP(Array.isArray(r)?r[0]:r);poe(S.PC,p.id,p);S.abv=nv;S.AB=S.AB.filter(x=>x.id!==p.id);if(p.status==='aberta')S.AB.push(p);try{await carregarAbertas()}catch{}if(S.me)render();return p}
 function avisoBob(b,maq){
   if(b.cancelado)return 'A bobina '+b.codigo+' foi cancelada pelo master.';
   if(b.picStatus==='finalizada')return 'A bobina '+b.codigo+' já foi finalizada em outra produção.';
@@ -532,22 +546,22 @@ function avisoBob(b,maq){
 async function addBobina(){
   const er=$('pc-cerr');er.textContent='';const p=parseCod($('pc-cod').value);
   if(!p){er.textContent='Código inválido. Formato: BM-2651-007-012';$('pc-cod').focus();$('pc-cod').select();return}
-  const ab=minha();$('pc-add').disabled=true;
+  const ab=minha(),ses=S.ses;$('pc-add').disabled=true;
   try{
     if(ab){
       if(ab.codigos.includes(p.codigo)){er.textContent='Essa bobina já está nesta produção.';return}
-      await aposPic(await q(sb.rpc('adicionar_bobina',{p_id:ab.id,p_codigo:p.codigo})));toast('Bobina '+p.codigo+' entrou na produção');
+      await aposPic(await q(sb.rpc('adicionar_bobina',{p_id:ab.id,p_codigo:p.codigo})));if(saiu(ses))return;toast('Bobina '+p.codigo+' entrou na produção');
     }else{
       if(S.pb.some(b=>b.codigo===p.codigo)||naMaq($('pc-maq').value).some(b=>b.codigo===p.codigo)){er.textContent='Essa bobina já está na lista.';return}
-      const r=await q(sb.from('bobinas').select('*').eq('codigo',p.codigo).maybeSingle());
+      const r=await q(sb.from('bobinas').select('*').eq('codigo',p.codigo).maybeSingle());if(saiu(ses))return;
       if(!r){er.textContent='Bobina '+p.codigo+' não encontrada.';return}
-      const b=rowB(r);S.B.set(b.codigo,b);
+      const b=rowB(r);poe(S.B,b.codigo,b);
       const av=avisoBob(b,$('pc-maq').value);if(av){er.textContent=av;return}
       S.pb.push({codigo:b.codigo,peso:b.peso,saldo:b.saldo??b.peso,boca:b.boca,espessura:b.espessura,extrusor:nomeDe(b.mat),mat:b.mat,data:b.data,turno:b.turno,extrusora:b.maquina});
       rPicForm();
     }
     $('pc-cod').value='';$('pc-cod').focus();
-  }catch(x){er.textContent=erroTxt(x)}finally{$('pc-add').disabled=false;$('pc-cod').focus();$('pc-cod').select()}
+  }catch(x){if(!saiu(ses))er.textContent=erroTxt(x)}finally{if(!saiu(ses)){$('pc-add').disabled=false;$('pc-cod').focus();$('pc-cod').select()}}
 }
 async function tirarBobina(cod){
   const ab=minha();
@@ -558,7 +572,7 @@ async function tirarBobina(cod){
 async function descartar(id){
   const p=S.AB.find(x=>x.id===id);if(!p)return;
   if(await ask('Descartar a produção aberta?',`${p.maquina}, aberta por ${nomeDe(p.mat)}. As bobinas voltam para onde estavam.${p.bobinas.some(fechou)?' ATENÇÃO: o que já foi lançado nas bobinas desta produção será apagado.':''} Use só se a produção foi aberta por engano.`)===null)return;
-  try{await q(sb.rpc('descartar_producao',{p_id:id}));apagaRasc(id);S.PC.delete(id);if(S.piId===id)S.piId=S.fb=null;await carregarAbertas();render();toast('Abertura descartada')}catch(x){toast(erroTxt(x),true)}
+  try{await q(sb.rpc('descartar_producao',{p_id:id}));apagaRasc(id);tira(S.PC,id);S.abv=nv;S.AB=S.AB.filter(x=>x.id!==id);if(S.piId===id)S.piId=S.fb=null;S.outra=null;await carregarAbertas();render();toast('Abertura descartada')}catch(x){toast(erroTxt(x),true)}
 }
 function bobChips(L,fe){
   const h=L.map(b=>{const f=fechou(b),sd=saldoB(b),c=esc(b.codigo);return `<div class="chip ${fe&&S.fb===b.codigo?'sel':''}"><div><b>${c}</b> <small>· boca ${nf(b.boca)} cm · ${sd<+b.peso?'<b>restam '+nf(sd,2)+' kg</b> de '+nf(b.peso,2)+' kg':nf(b.peso,2)+' kg'} · ${nf(b.espessura)} µ · ${esc(b.extrusora||'')} · extrusor ${esc(b.extrusor||nomeDe(b.mat))}</small>${b.herdada?` <span class="tag a">veio do turno anterior${b.deixada_por?' · '+esc(nomeDe(b.deixada_por)):''}</span>`:''}
@@ -620,7 +634,7 @@ function rPicForm(){
   $('pc-codtxt').textContent=fe?'(leia aqui a próxima bobina que entrar na máquina)':'(leia o código de barras da etiqueta ou digite)';
   if(fe){
     if(S.piId!==ab.id){S.piId=ab.id;$('pc-obs').value=''}
-    $('pc-cab').innerHTML=`<b>${esc(ab.maquina)}</b> · ${br(ab.data)}, ${TUR[ab.turno]} turno${ab.abertoEm?' · aberta às '+hora(ab.abertoEm):''}${sol?'<br>'+sol:''}`;
+    $('pc-cab').innerHTML=(ab.mat!==S.me.mat?`<b>Produção de ${esc(nomeDe(ab.mat))}.</b> Você está fechando como master; os lançamentos continuam no nome do operador. <button type="button" class="lnk" data-outra="">Voltar ao Painel</button><br>`:'')+`<b>${esc(ab.maquina)}</b> · ${br(ab.data)}, ${TUR[ab.turno]} turno${ab.abertoEm?' · aberta às '+hora(ab.abertoEm):''}${sol?'<br>'+sol:''}`;
     bobChips(ab.bobinas,true);totPic(ab);
     if(fb){const b=ab.bobinas.find(x=>x.codigo===fb);
       $('pc-fbt').textContent='Fechar a bobina '+fb;
@@ -646,10 +660,10 @@ async function salvarPic(e){
   if(!maquina){err.textContent='Selecione a máquina de corte e solda.';$('pc-maq').focus();return}
   const oc=abertaNa(maquina);if(oc){err.textContent='A '+maquina+' já tem produção em aberto de '+nomeDe(oc.mat)+'.';return}
   if(!S.pb.length&&!naMaq(maquina).length){err.textContent='Leia o código de pelo menos uma bobina mãe.';$('pc-cod').focus();return}
-  btn.disabled=true;
-  try{await aposPic(await q(sb.rpc('abrir_producao',{p_data:data,p_turno:turno,p_maquina:maquina,p_codigos:S.pb.map(b=>b.codigo)})));S.pb=[];rPicForm();
+  btn.disabled=true;const ses=S.ses;
+  try{await aposPic(await q(sb.rpc('abrir_producao',{p_data:data,p_turno:turno,p_maquina:maquina,p_codigos:S.pb.map(b=>b.codigo)})));if(saiu(ses))return;S.pb=[];rPicForm();
     toast('Produção aberta na '+maquina+'. Quando a bobina terminar, volte aqui para fechá-la.')}
-  catch(x){err.textContent=erroTxt(x)}finally{btn.disabled=false}
+  catch(x){naoSalvou(ses,x,err)}finally{if(!saiu(ses))btn.disabled=false}
 }
 async function salvarBobPic(ab){
   const err=$('pc-err'),btn=$('pc-btn'),cod=S.fb,b=ab.bobinas.find(x=>x.codigo===cod),L=S.pi.filter(cheio);
@@ -661,14 +675,14 @@ async function salvarBobPic(ab){
   if(sit==='terminou'&&c.kg+c.ap<=0){err.textContent='Informe o que a bobina produziu para marcar que terminou.';return}
   if(sit==='ficou'&&c.fim<=0){err.textContent='Pelos números lançados não sobra material na bobina. Confira os valores, ou marque que ela terminou.';return}
   if(sit==='terminou'&&(c.fim<0||c.fim>c.ini*0.1)&&await ask('Confira os números da bobina',c.fim<0?`O que foi informado passa do peso recebido em ${nf(-c.fim,2)} kg. Salvar assim mesmo?`:`Faltam ${nf(c.fim,2)} kg que não estão nem nas caixas nem na apara. Salvar assim mesmo?`)===null)return;
-  btn.disabled=true;
+  btn.disabled=true;const ses=S.ses;
   try{
     const p=await aposPic(await q(sb.rpc('fechar_bobina',{p_id:ab.id,p_codigo:cod,p_apara:c.ap,p_situacao:sit,
       p_itens:L.map(it=>({comprimento:nfx(it.comprimento),caixas:calcIt(it).cx,soltas:calcIt(it).so,peso_un:nfx(it.peso_un),un_cx:UCX()}))})));
-    apagaRasc(ab.id,cod);S.fb=null;rPicForm();toast('Bobina '+cod+' fechada. Aproveitamento: '+pct(c.kg,c.cons));
+    apagaRasc(ab.id,cod);if(saiu(ses))return;S.fb=null;rPicForm();toast('Bobina '+cod+' fechada. Aproveitamento: '+pct(c.kg,c.cons));
     btn.disabled=false;
     if(sit==='ficou'&&p.bobinas.every(fechou))await encerrar(p);
-  }catch(x){err.textContent=erroTxt(x)}finally{btn.disabled=false}
+  }catch(x){naoSalvou(ses,x,err)}finally{if(!saiu(ses))btn.disabled=false}
 }
 async function encerrar(ab){
   const err=$('pc-err'),btn=$('pc-btn'),falta=ab.bobinas.find(b=>!fechou(b));
@@ -676,11 +690,12 @@ async function encerrar(ab){
   if(falta){err.textContent='Falta fechar a bobina '+falta.codigo+'. Se ela não foi usada, clique em Remover.';return}
   const kg=sum(ab.bobinas,b=>b.kg),ap=sum(ab.bobinas,b=>b.apara),cx=cxTxt(uni(ab.bobinas.flatMap(b=>b.itens))).replace(' cx',' caixas').replace(' un',' unidades soltas'),fic=ab.bobinas.filter(b=>b.situacao==='ficou').length;
   if(await ask('Encerrar o turno?',`${cx} · ${nf(kg,2)} kg · ${nf(ap,2)} kg de aparas.${fic?' '+fic+' bobina(s) ficam na máquina para o próximo operador.':''} Depois de encerrar, só o master corrige.`)===null)return;
-  btn.disabled=true;
+  btn.disabled=true;const ses=S.ses;
   try{
     await aposPic(await q(sb.rpc('encerrar_producao',{p_id:ab.id,p_obs:$('pc-obs').value.trim()})));
-    apagaRasc(ab.id);S.piId=S.fb=null;$('pc-obs').value='';rPicForm();toast('Turno encerrado: '+cx+', '+nf(kg,2)+' kg');
-  }catch(x){err.textContent=erroTxt(x)}finally{btn.disabled=false}
+    apagaRasc(ab.id);if(saiu(ses))return;S.piId=S.fb=null;$('pc-obs').value='';rPicForm();toast('Turno encerrado: '+cx+', '+nf(kg,2)+' kg');
+    if(ab.mat!==S.me.mat)go('painel');
+  }catch(x){naoSalvou(ses,x,err)}finally{if(!saiu(ses))btn.disabled=false}
 }
 
 /* ---------- rastrear ---------- */
@@ -767,7 +782,9 @@ function rRel(F){
 }
 async function exportar(tipo){
   /* o arquivo sai com os dados de agora e do período inteiro */
-  try{const {de,ate}=periodo();await garantir(de,ate);if(!S.lo)return;await refresca(15000)}catch(e){toast(erroTxt(e),true);return}
+  const ses=S.ses;
+  try{const {de,ate}=dentro(periodo());if(de<=ate)await buscarPeriodo(de,ate)}catch(e){toast('O arquivo não foi gerado. '+erroTxt(e),true);return}
+  if(saiu(ses))return;
   const R=relDados(flat());const {de,ate}=periodo();const nome='relatorio-'+R.t+'-'+de+'_a_'+ate;
   const txt=(c,v)=>typeof v==='number'?String(v).replace('.',','):String(v??'');
   if(tipo==='copy'){const tsv=[R.cols,...R.rows.map(r=>r.v)].map(l=>l.map((v,j)=>txt(R.cols[j],v)).join('\t')).join('\n');try{await navigator.clipboard.writeText(tsv);toast('Tabela copiada. Cole no Excel ou Google Planilhas.')}catch{toast('Não foi possível copiar.',true)}return}
@@ -799,9 +816,9 @@ async function cancelar(i,desfazer){
   }
   try{
     await q(sb.rpc('cancelar_lancamento',{p_tipo:r._s,p_id:String(id),p_motivo:why,p_cancelar:!desfazer}));
-    if(r._s==='bob'){const d=await q(sb.from('bobinas').select('*').eq('codigo',id).single());S.B.set(d.codigo,rowB(d))}
-    else if(r._s==='apx'){const d=await q(sb.from('aparas_ext').select('*').eq('id',id).single());S.A.set(d.id,rowA(d))}
-    else{const d=await q(sb.from('picotagem').select('*').eq('id',id).single());S.PC.set(d.id,rowP(d));try{await carregarAbertas()}catch{}}
+    if(r._s==='bob'){const d=await q(sb.from('bobinas').select('*').eq('codigo',id).single());poe(S.B,d.codigo,rowB(d))}
+    else if(r._s==='apx'){const d=await q(sb.from('aparas_ext').select('*').eq('id',id).single());poe(S.A,d.id,rowA(d))}
+    else{const d=await q(sb.from('picotagem').select('*').eq('id',id).single());poe(S.PC,d.id,rowP(d));S.abv=nv;try{await carregarAbertas()}catch{}}
     toast(desfazer?'Cancelamento desfeito':'Lançamento cancelado');render();
   }catch(e){toast(erroTxt(e),true)}
 }
@@ -840,11 +857,15 @@ function ask(t,p,l,v,pw){return new Promise(res=>{const d=$('dlg');$('dlg-t').te
   $('dlg-no').onclick=()=>done(null);$('dlg-ok').onclick=ev=>{ev.preventDefault();if(pw&&$('dlg-in').value.length<6){$('dlg-err').textContent='Mínimo de 6 caracteres.';return}done(l?$('dlg-in').value.trim():'')};
   /* "if(!d.open)": ignora o aviso de fechamento atrasado de uma janela anterior */
   d.onclose=()=>{if(!d.open)res(null)};try{d.showModal()}catch{d.setAttribute('open','')};if(l)setTimeout(()=>$('dlg-in').focus(),30)})}
+/* tirar o acesso de quem está com produção aberta prende a máquina: avisa e diz como fechar */
+async function soltaMaq(u){const ab=S.AB.find(p=>p.mat===u.mat);
+  return !ab||await ask(u.nome+' está com produção aberta',`A ${ab.maquina} fica presa até essa produção ser encerrada, e sem acesso ${u.nome} não consegue encerrar. Depois, você mesmo fecha sem perder nada: Painel, em Máquinas de corte e solda agora, botão Fechar pelo operador. Continuar?`)!==null}
 async function userAct(el){
   const run=async(fn,m)=>{try{await fn();await carregarUsuarios();render();toast(m)}catch(e){toast(erroTxt(e),true)}};
   const masters=()=>Object.values(S.users).filter(x=>x.ativo&&x.perm.master).length;
   if(el.dataset.ua){const u=S.users[el.dataset.ua];if(!u)return;
     if(u.ativo&&u.perm.master&&masters()<2){toast('É preciso manter pelo menos um master ativo.',true);return}
+    if(u.ativo&&!await soltaMaq(u))return;
     run(()=>q(sb.rpc('definir_ativo',{p_id:u.id,p_ativo:!u.ativo})),u.ativo?'Acesso de '+u.nome+' bloqueado':'Acesso de '+u.nome+' autorizado')}
   if(el.dataset.us){const u=S.users[el.dataset.us];const s=await ask('Nova senha para '+u.nome,'Passe a nova senha ao operador pessoalmente.','Nova senha','',true);if(!s)return;run(()=>q(sb.rpc('redefinir_senha',{p_id:u.id,p_senha:s})),'Senha de '+u.nome+' redefinida')}
   if(el.dataset.un){const u=S.users[el.dataset.un];const n=await ask('Renomear usuário','O nome aparece no painel e nos relatórios.','Nome completo',u.nome);if(!n||n===u.nome)return;run(()=>q(sb.from('perfis').update({nome:n}).eq('id',u.id)),'Nome atualizado')}
@@ -878,7 +899,7 @@ $('pc-fb').addEventListener('change',e=>{const t=e.target;if(t.name==='pc-sit'){
 $('pc-volta').addEventListener('click',()=>{S.fb=null;$('pc-err').textContent='';rPicForm()});
 async function liberar(cod,fin){
   if(await ask(fin?'Marcar '+cod+' como terminada?':'Liberar a bobina '+cod+'?',fin?'Ela sai da máquina e conta como bobina terminada.':'Ela sai da máquina e volta a ficar disponível para ser lida em qualquer corte e solda.')===null)return;
-  try{await q(sb.rpc('liberar_bobina',{p_codigo:cod,p_finalizar:fin}));await carregarAbertas();toast('Bobina '+cod+' atualizada');rastrear();render()}catch(x){toast(erroTxt(x),true)}
+  try{await q(sb.rpc('liberar_bobina',{p_codigo:cod,p_finalizar:fin}));S.abv=++nv;await carregarAbertas();toast('Bobina '+cod+' atualizada');rastrear();render()}catch(x){toast(erroTxt(x),true)}
 }
 $('ex-ult').addEventListener('click',e=>{if(e.target.id==='ex-etq')etiqueta(S.ult.codigo);if(e.target.id==='ex-cop')navigator.clipboard.writeText(S.ult.codigo).then(()=>toast('Código copiado'),()=>toast('Não foi possível copiar',true))});
 for(const id of ['ex-data','ex-turno','pc-data','pc-turno'])$(id).addEventListener('change',render);
@@ -890,6 +911,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
   if(b.dataset.rmb)tirarBobina(b.dataset.rmb);
   if(b.dataset.fb)abreBob(b.dataset.fb);
   if(b.dataset.rmi!=null){S.pi.splice(+b.dataset.rmi,1);$('pc-itens').dataset.sig='';guardaRasc();rPicForm()}
+  if(b.dataset.outra!=null)go(b.dataset.outra?'picotagem':'painel',b.dataset.outra);
   if(b.dataset.dsc)descartar(b.dataset.dsc);
   if(b.dataset.lib)liberar(b.dataset.lib,b.dataset.fin==='1');
   if(b.dataset.exp)exportar(b.dataset.exp);
@@ -900,6 +922,7 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
 });
 document.addEventListener('change',async e=>{const t=e.target;if(!t.dataset.um)return;const u=S.users[t.dataset.um];if(!u)return;
   if(t.dataset.up==='master'&&!t.checked&&Object.values(S.users).filter(x=>x.ativo&&x.perm.master).length<2){t.checked=true;toast('É preciso manter pelo menos um master.',true);return}
+  if(!t.checked&&t.dataset.up==='pic'&&!u.perm.master&&!await soltaMaq(u)){t.checked=true;return}
   try{await q(sb.from('perfis').update({['perm_'+t.dataset.up]:t.checked}).eq('id',u.id));await carregarUsuarios();toast('Acesso de '+u.nome+' atualizado')}catch(x){t.checked=!t.checked;toast(erroTxt(x),true)}});
 
 /* ---------- início ---------- */
