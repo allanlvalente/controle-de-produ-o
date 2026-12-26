@@ -510,18 +510,21 @@ function lerRasc(id,cod){try{return JSON.parse(localStorage.getItem(RK(id,cod)))
 function guardaRasc(){const p=minha();if(!p||!S.fb||fechou(p.bobinas.find(b=>b.codigo===S.fb)))return;try{localStorage.setItem(RK(p.id,S.fb),JSON.stringify({pi:S.pi,sit:S.sit,ap:$('pc-ap').value}))}catch{}}
 function apagaRasc(id,cod){try{for(const k of Object.keys(localStorage))if(k.startsWith(cod?RK(id,cod):'pic-rascunho-'+id))localStorage.removeItem(k)}catch{}}
 
-/* unidades soltas que o último turno encerrado lançou nesta máquina: quem completar a caixa lança só as suas */
-async function buscaSoltas(m){
-  if(!m||(S.sol?.m===m&&Date.now()-S.sol.em<60000))return;
-  S.sol={m,em:Date.now(),t:S.sol?.m===m?S.sol.t:''};
+/* unidades soltas guardadas, esperando completar a caixa: o banco soma por medida, de todos os turnos e máquinas
+   (a sobra é guardada até a medida voltar, ou vai para quem estiver rodando a mesma medida em outra máquina) */
+async function buscaSoltas(){
+  if(S.sol&&Date.now()-S.sol.em<60000)return;
+  const o=S.sol={em:Date.now(),L:S.sol?.L||[]};
   try{
-    const L=await q(sb.from('picotagem').select('mat,fechado_em,itens').eq('maquina',m).eq('status','fechada').eq('cancelado',false).gte('data',addD(hoje(),-7)).order('fechado_em'));
-    if(S.sol?.m!==m)return;
-    const r=L.filter(x=>x.fechado_em).pop(),M={};(r?.itens||[]).forEach(i=>(M[i.medida]??=[]).push(i));
-    const s=Object.entries(M).map(([k,I])=>[k,uni(I).un]).filter(x=>x[1]);
-    const t=s.length?`<b>Unidades soltas do turno anterior nesta máquina:</b> ${s.map(([k,n])=>ni(n)+' de '+esc(k)).join(', ')} <span class="small">(${esc(nomeDe(r.mat))}, ${dataHora(r.fechado_em)})</span>. Elas já foram lançadas: se você completar essa caixa, lance em Unidades soltas só as que saíram da sua bobina.`:'';
-    if(t!==S.sol.t){S.sol.t=t;rPicForm()}
+    const L=await q(sb.rpc('soltas_guardadas'))||[];
+    if(S.sol!==o)return;
+    if(JSON.stringify(L)!==JSON.stringify(o.L)){o.L=L;rPicForm()}
   }catch{}
+}
+/* aviso só das medidas com a mesma boca das bobinas que estão na produção */
+function solTxt(B){
+  const s=(S.sol?.L||[]).filter(x=>B.some(b=>+b.boca===+x.boca));
+  return s.length?`<b>Unidades soltas guardadas desta boca, esperando completar a caixa:</b> ${s.map(x=>ni(x.un)+' de '+esc(x.medida)+' <span class="small">('+esc(nomeDe(x.mat))+', '+esc(x.maquina)+', '+dataHora(x.em)+')</span>').join(' · ')}. Elas já foram lançadas: se você completar essa caixa, lance em Unidades soltas só as que saíram da sua bobina.`:'';
 }
 async function carregarAbertas(){
   const v0=++nv;
@@ -534,7 +537,7 @@ async function carregarAbertas(){
   const foi=[...S.PC.values()].filter(p=>p.status==='aberta'&&!S.AB.some(x=>x.id===p.id)).map(p=>p.id);
   if(foi.length){const n1=++nv,v=await q(sb.from('picotagem').select('*').in('id',foi)),tem=new Set(v.map(r=>r.id));foi.forEach(id=>{if(!tem.has(id))tira(S.PC,id,n1)});v.forEach(r=>poe(S.PC,r.id,rowP(r),n1))}
 }
-async function aposPic(r){const p=rowP(Array.isArray(r)?r[0]:r);poe(S.PC,p.id,p);S.abv=nv;S.AB=S.AB.filter(x=>x.id!==p.id);if(p.status==='aberta')S.AB.push(p);try{await carregarAbertas()}catch{}if(S.me)render();return p}
+async function aposPic(r){const p=rowP(Array.isArray(r)?r[0]:r);poe(S.PC,p.id,p);S.abv=nv;S.AB=S.AB.filter(x=>x.id!==p.id);if(p.status==='aberta')S.AB.push(p);else S.sol=null;try{await carregarAbertas()}catch{}if(S.me)render();return p}
 function avisoBob(b,maq){
   if(b.cancelado)return 'A bobina '+b.codigo+' foi cancelada pelo master.';
   if(b.picStatus==='finalizada')return 'A bobina '+b.codigo+' já foi finalizada em outra produção.';
@@ -620,7 +623,7 @@ function totPic(ab){
 }
 function rPicForm(){
   if(!S.me)return;
-  const ab=minha(),fe=!!ab;buscaSoltas(ab?ab.maquina:$('pc-maq').value);const sol=S.sol?.m===(ab?ab.maquina:$('pc-maq').value)?S.sol.t:'';
+  const ab=minha(),fe=!!ab;buscaSoltas();const sol=solTxt(ab?ab.bobinas:[...S.pb,...($('pc-maq').value?naMaq($('pc-maq').value):[])]);
   if(S.fb&&!ab?.bobinas.some(b=>b.codigo===S.fb))S.fb=null;
   const fb=S.fb;
   $('pc-tit').textContent=fe?'Produção em aberto':'Abrir produção';
@@ -818,7 +821,7 @@ async function cancelar(i,desfazer){
     await q(sb.rpc('cancelar_lancamento',{p_tipo:r._s,p_id:String(id),p_motivo:why,p_cancelar:!desfazer}));
     if(r._s==='bob'){const d=await q(sb.from('bobinas').select('*').eq('codigo',id).single());poe(S.B,d.codigo,rowB(d))}
     else if(r._s==='apx'){const d=await q(sb.from('aparas_ext').select('*').eq('id',id).single());poe(S.A,d.id,rowA(d))}
-    else{const d=await q(sb.from('picotagem').select('*').eq('id',id).single());poe(S.PC,d.id,rowP(d));S.abv=nv;try{await carregarAbertas()}catch{}}
+    else{const d=await q(sb.from('picotagem').select('*').eq('id',id).single());poe(S.PC,d.id,rowP(d));S.abv=nv;S.sol=null;try{await carregarAbertas()}catch{}}
     toast(desfazer?'Cancelamento desfeito':'Lançamento cancelado');render();
   }catch(e){toast(erroTxt(e),true)}
 }
